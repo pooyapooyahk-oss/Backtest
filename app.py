@@ -40,16 +40,45 @@ st.markdown("""
         background: linear-gradient(165deg, #0b0a1a 0%, #12122a 35%, #0f1c2e 70%, #0a1628 100%);
     }
 
+    /* انیمیشن‌ها */
+    @keyframes fadeInUp {
+        from { opacity: 0; transform: translateY(12px); }
+        to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes pulseGlow {
+        0%, 100% { box-shadow: 0 0 8px rgba(0,212,255,0.25); }
+        50% { box-shadow: 0 0 22px rgba(0,212,255,0.55); }
+    }
+    @keyframes gradientShift {
+        0% { background-position: 0% 50%; }
+        50% { background-position: 100% 50%; }
+        100% { background-position: 0% 50%; }
+    }
+    @keyframes spin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+    }
+    @keyframes shimmer {
+        0% { background-position: -200% 0; }
+        100% { background-position: 200% 0; }
+    }
+    @keyframes blink {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.45; }
+    }
+
     /* هدر */
     .main-header {
         font-size: 2.5rem;
         font-weight: 700;
-        background: linear-gradient(90deg, #00d4ff, #7b2cbf, #ff6bcb);
+        background: linear-gradient(90deg, #00d4ff, #7b2cbf, #ff6bcb, #00d4ff);
+        background-size: 300% 100%;
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
         text-align: center;
         margin-bottom: 0.2rem;
         letter-spacing: -0.5px;
+        animation: gradientShift 6s ease infinite, fadeInUp 0.6s ease;
     }
 
     /* تب‌ها */
@@ -59,6 +88,7 @@ st.markdown("""
         padding: 7px;
         border-radius: 14px;
         border: 1px solid rgba(255,255,255,0.06);
+        animation: fadeInUp 0.5s ease;
     }
     .stTabs [data-baseweb="tab"] {
         background: transparent;
@@ -66,11 +96,16 @@ st.markdown("""
         padding: 10px 18px;
         color: #9aa;
         font-weight: 600;
+        transition: all 0.25s ease;
+    }
+    .stTabs [data-baseweb="tab"]:hover {
+        color: #fff;
+        background: rgba(255,255,255,0.06);
     }
     .stTabs [aria-selected="true"] {
         background: linear-gradient(135deg, #00d4ff22, #7b2cbf44) !important;
         color: #fff !important;
-        box-shadow: 0 0 12px rgba(0,212,255,0.15);
+        box-shadow: 0 0 14px rgba(0,212,255,0.2);
     }
 
     /* متریک‌ها */
@@ -80,6 +115,12 @@ st.markdown("""
         border-radius: 14px;
         padding: 14px 16px;
         box-shadow: 0 4px 20px rgba(0,0,0,0.2);
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+        animation: fadeInUp 0.45s ease;
+    }
+    div[data-testid="stMetric"]:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 8px 28px rgba(0,212,255,0.12);
     }
     div[data-testid="stMetric"] label {
         color: #9ab !important;
@@ -96,12 +137,14 @@ st.markdown("""
     .stButton > button[kind="primary"],
     .stButton > button[data-testid="baseButton-primary"] {
         background: linear-gradient(135deg, #00c6ff, #7b2cbf) !important;
+        background-size: 200% 100% !important;
         color: white !important;
         box-shadow: 0 4px 18px rgba(0,198,255,0.3);
+        animation: pulseGlow 2.8s ease-in-out infinite;
     }
     .stButton > button:hover {
         transform: translateY(-2px) !important;
-        box-shadow: 0 6px 22px rgba(0,212,255,0.35) !important;
+        box-shadow: 0 6px 22px rgba(0,212,255,0.4) !important;
     }
     .stButton > button[kind="secondary"] {
         background: rgba(255,255,255,0.06) !important;
@@ -114,9 +157,6 @@ st.markdown("""
         background: linear-gradient(180deg, #0d0b20, #12102a);
         border-left: 1px solid rgba(255,255,255,0.06);
     }
-    section[data-testid="stSidebar"] .stMarkdown {
-        color: #ccc;
-    }
 
     /* جداکننده‌ها */
     hr, [data-testid="stDivider"] {
@@ -124,10 +164,11 @@ st.markdown("""
         margin: 1.2rem 0 !important;
     }
 
-    /* باکس‌های info / success / warning */
+    /* آلرت‌ها */
     .stAlert {
         border-radius: 12px !important;
         border: 1px solid rgba(255,255,255,0.08) !important;
+        animation: fadeInUp 0.4s ease;
     }
 
     /* جدول‌ها */
@@ -135,53 +176,87 @@ st.markdown("""
         border-radius: 14px;
         overflow: hidden;
         border: 1px solid rgba(255,255,255,0.07);
+        animation: fadeInUp 0.5s ease;
     }
 
     /* نوار پیشرفت */
     .stProgress > div > div {
-        background: linear-gradient(90deg, #00d4ff, #7b2cbf, #ff6bcb) !important;
+        background: linear-gradient(90deg, #00d4ff, #7b2cbf, #ff6bcb, #00d4ff) !important;
+        background-size: 300% 100% !important;
         border-radius: 8px;
+        animation: gradientShift 2.5s linear infinite;
     }
     .stProgress > div {
         background: rgba(255,255,255,0.08) !important;
         border-radius: 8px;
-        height: 12px !important;
-    }
-
-    /* اسلایدرها و اینپوت‌ها */
-    .stSlider, .stNumberInput, .stSelectbox, .stMultiSelect {
-        margin-bottom: 0.4rem;
+        height: 14px !important;
     }
 
     /* کارت وضعیت موتور */
     .engine-status-card {
         background: linear-gradient(145deg, rgba(0,212,255,0.08), rgba(123,44,191,0.08));
-        border: 1px solid rgba(0,212,255,0.2);
+        border: 1px solid rgba(0,212,255,0.22);
         border-radius: 16px;
         padding: 18px 20px;
         margin: 12px 0 18px 0;
         box-shadow: 0 4px 24px rgba(0,0,0,0.25);
+        animation: fadeInUp 0.4s ease, pulseGlow 3s ease-in-out infinite;
     }
     .engine-status-title {
-        font-size: 1.05rem;
+        font-size: 1.08rem;
         font-weight: 700;
         color: #00d4ff;
-        margin-bottom: 8px;
+        margin-bottom: 10px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
     }
     .engine-status-detail {
-        font-size: 0.95rem;
+        font-size: 0.94rem;
         color: #cde;
-        line-height: 1.7;
+        line-height: 1.85;
     }
     .engine-eta {
         display: inline-block;
         background: rgba(0,212,255,0.15);
         color: #7eefff;
-        padding: 3px 12px;
+        padding: 4px 14px;
         border-radius: 20px;
         font-size: 0.85rem;
         font-weight: 600;
-        margin-top: 6px;
+        margin-top: 8px;
+    }
+    .engine-badge {
+        display: inline-block;
+        background: rgba(123,44,191,0.25);
+        color: #e0b0ff;
+        padding: 2px 10px;
+        border-radius: 12px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        margin: 0 3px;
+    }
+    .spinner-dot {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #00d4ff;
+        animation: blink 1s ease-in-out infinite;
+        margin-left: 6px;
+    }
+    .tech-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px 16px;
+        margin-top: 8px;
+    }
+    .tech-item {
+        font-size: 0.88rem;
+        color: #bcd;
+    }
+    .tech-item b {
+        color: #fff;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -948,12 +1023,22 @@ def main():
                     <div class="engine-status-card">
                         <div class="engine-status-title">🔍 موتور فرمول‌یاب v3 آماده اجرا</div>
                         <div class="engine-status-detail">
-                            موتور: <b>{'Optuna (هوشمند)' if HAS_OPTUNA else 'Random Search'}</b><br>
-                            ارزها: <b>{'، '.join(eng_coins)}</b><br>
-                            تایم‌فریم‌ها: <b>{'، '.join(tf_labels.get(t, t) for t in eng_timeframes)}</b><br>
-                            بازه‌ها: <b>{'، '.join(str(p) + ' روز' for p in eng_periods)}</b><br>
-                            تعداد کل کارها: <b>{total_jobs}</b> &nbsp;|&nbsp; تلاش هر استراتژی: <b>{eng_trials}</b>
-                            <br><span class="engine-eta">⏱ تخمین زمان: حدود {est_total_sec // 60} دقیقه و {est_total_sec % 60} ثانیه</span>
+                            <div class="tech-grid">
+                                <div class="tech-item">موتور: <b>{'Optuna (Bayesian)' if HAS_OPTUNA else 'Random Search'}</b></div>
+                                <div class="tech-item">نسخه: <b>v3.0 Multi-TF</b></div>
+                                <div class="tech-item">ارزها: <b>{'، '.join(eng_coins)}</b></div>
+                                <div class="tech-item">تعداد ارز: <b>{len(eng_coins)}</b></div>
+                                <div class="tech-item">تایم‌فریم: <b>{'، '.join(tf_labels.get(t, t) for t in eng_timeframes)}</b></div>
+                                <div class="tech-item">استراتژی‌ها: <b>{n_strat}</b></div>
+                                <div class="tech-item">بازه‌ها: <b>{'، '.join(str(p)+'d' for p in eng_periods)}</b></div>
+                                <div class="tech-item">تلاش/استراتژی: <b>{eng_trials}</b></div>
+                                <div class="tech-item">کل Jobs: <b>{total_jobs}</b></div>
+                                <div class="tech-item">سرمایه فرضی: <b>${eng_capital}</b></div>
+                            </div>
+                            <span class="engine-eta">⏱ تخمین زمان: حدود {est_total_sec // 60} دقیقه و {est_total_sec % 60} ثانیه</span>
+                            <span class="engine-badge">Walk-Forward</span>
+                            <span class="engine-badge">Multi-Window</span>
+                            <span class="engine-badge">Robust Score</span>
                         </div>
                     </div>
                     """, unsafe_allow_html=True)
@@ -991,12 +1076,16 @@ def main():
 
                         status_box.markdown(f"""
                         <div class="engine-status-card">
-                            <div class="engine-status-title">⚙️ در حال بررسی...</div>
+                            <div class="engine-status-title">⚙️ در حال بررسی<span class="spinner-dot"></span></div>
                             <div class="engine-status-detail">
-                                <b>الان:</b> {current_info[0]}<br>
-                                پیشرفت: <b>{done[0]}</b> از <b>{total_jobs}</b>
-                                &nbsp;({pct*100:.1f}%)
-                                <br><span class="engine-eta">⏳ باقی‌مانده تقریبی: {eta_txt}</span>
+                                <div class="tech-grid">
+                                    <div class="tech-item">وضعیت فعلی: <b>{current_info[0]}</b></div>
+                                    <div class="tech-item">پیشرفت: <b>{done[0]} / {total_jobs}</b> ({pct*100:.1f}%)</div>
+                                    <div class="tech-item">زمان سپری‌شده: <b>{int(elapsed)//60}:{int(elapsed)%60:02d}</b></div>
+                                    <div class="tech-item">سرعت: <b>{done[0]/max(elapsed,0.1):.2f} job/s</b></div>
+                                </div>
+                                <span class="engine-eta">⏳ باقی‌مانده تقریبی: {eta_txt}</span>
+                                <span class="engine-badge">Live</span>
                             </div>
                         </div>
                         """, unsafe_allow_html=True)
@@ -1016,10 +1105,16 @@ def main():
                     elapsed_total = int(_time.time() - start_ts[0])
                     status_box.markdown(f"""
                     <div class="engine-status-card">
-                        <div class="engine-status-title">✅ جستجو تمام شد</div>
+                        <div class="engine-status-title">✅ جستجو با موفقیت تمام شد</div>
                         <div class="engine-status-detail">
-                            تعداد فرمول‌های پیدا شده: <b>{len(output.get('results', []))}</b><br>
-                            زمان کل: <b>{elapsed_total // 60} دقیقه و {elapsed_total % 60} ثانیه</b>
+                            <div class="tech-grid">
+                                <div class="tech-item">فرمول‌های پیدا شده: <b>{len(output.get('results', []))}</b></div>
+                                <div class="tech-item">زمان کل: <b>{elapsed_total // 60} دقیقه و {elapsed_total % 60} ثانیه</b></div>
+                                <div class="tech-item">Jobs انجام‌شده: <b>{total_jobs}</b></div>
+                                <div class="tech-item">میانگین هر Job: <b>{elapsed_total/max(total_jobs,1):.1f}s</b></div>
+                            </div>
+                            <span class="engine-badge">Done</span>
+                            <span class="engine-badge">Ready</span>
                         </div>
                     </div>
                     """, unsafe_allow_html=True)

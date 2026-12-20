@@ -30,22 +30,70 @@ st.set_page_config(
 # ==================== استایل سفارشی ====================
 st.markdown("""
 <style>
+    @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;700&display=swap');
+
+    html, body, [class*="css"] {
+        font-family: 'Vazirmatn', sans-serif !important;
+    }
+
+    .stApp {
+        background: linear-gradient(160deg, #0f0c29, #1a1a2e 40%, #16213e);
+    }
+
     .main-header {
-        font-size: 2.2rem;
+        font-size: 2.4rem;
         font-weight: 700;
-        background: linear-gradient(90deg, #00d4ff, #7b2cbf);
+        background: linear-gradient(90deg, #00d4ff, #7b2cbf, #ff6bcb);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
         text-align: center;
-        margin-bottom: 0.5rem;
+        margin-bottom: 0.3rem;
+        letter-spacing: -0.5px;
     }
+
     .stTabs [data-baseweb="tab-list"] {
-        gap: 8px;
+        gap: 6px;
+        background-color: rgba(255,255,255,0.03);
+        padding: 6px;
+        border-radius: 12px;
     }
     .stTabs [data-baseweb="tab"] {
-        background-color: #1e1e2f;
-        border-radius: 8px 8px 0 0;
-        padding: 10px 20px;
+        background-color: transparent;
+        border-radius: 8px;
+        padding: 10px 18px;
+        color: #aaa;
+    }
+    .stTabs [aria-selected="true"] {
+        background: linear-gradient(90deg, #00d4ff33, #7b2cbf33) !important;
+        color: white !important;
+    }
+
+    div[data-testid="stMetric"] {
+        background: rgba(255,255,255,0.04);
+        border: 1px solid rgba(255,255,255,0.08);
+        border-radius: 12px;
+        padding: 12px 16px;
+    }
+
+    .stButton > button {
+        border-radius: 10px;
+        font-weight: 600;
+        border: none;
+        transition: all 0.2s;
+    }
+    .stButton > button:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 4px 15px rgba(0, 212, 255, 0.25);
+    }
+
+    section[data-testid="stSidebar"] {
+        background: rgba(15, 12, 41, 0.95);
+        border-left: 1px solid rgba(255,255,255,0.06);
+    }
+
+    .stDataFrame {
+        border-radius: 12px;
+        overflow: hidden;
     }
 </style>
 """, unsafe_allow_html=True)

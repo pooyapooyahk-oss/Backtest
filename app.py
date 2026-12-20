@@ -37,63 +37,151 @@ st.markdown("""
     }
 
     .stApp {
-        background: linear-gradient(160deg, #0f0c29, #1a1a2e 40%, #16213e);
+        background: linear-gradient(165deg, #0b0a1a 0%, #12122a 35%, #0f1c2e 70%, #0a1628 100%);
     }
 
+    /* هدر */
     .main-header {
-        font-size: 2.4rem;
+        font-size: 2.5rem;
         font-weight: 700;
         background: linear-gradient(90deg, #00d4ff, #7b2cbf, #ff6bcb);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
         text-align: center;
-        margin-bottom: 0.3rem;
+        margin-bottom: 0.2rem;
         letter-spacing: -0.5px;
     }
 
+    /* تب‌ها */
     .stTabs [data-baseweb="tab-list"] {
         gap: 6px;
-        background-color: rgba(255,255,255,0.03);
-        padding: 6px;
-        border-radius: 12px;
+        background: rgba(255,255,255,0.04);
+        padding: 7px;
+        border-radius: 14px;
+        border: 1px solid rgba(255,255,255,0.06);
     }
     .stTabs [data-baseweb="tab"] {
-        background-color: transparent;
-        border-radius: 8px;
+        background: transparent;
+        border-radius: 10px;
         padding: 10px 18px;
-        color: #aaa;
+        color: #9aa;
+        font-weight: 600;
     }
     .stTabs [aria-selected="true"] {
-        background: linear-gradient(90deg, #00d4ff33, #7b2cbf33) !important;
-        color: white !important;
+        background: linear-gradient(135deg, #00d4ff22, #7b2cbf44) !important;
+        color: #fff !important;
+        box-shadow: 0 0 12px rgba(0,212,255,0.15);
     }
 
+    /* متریک‌ها */
     div[data-testid="stMetric"] {
-        background: rgba(255,255,255,0.04);
-        border: 1px solid rgba(255,255,255,0.08);
-        border-radius: 12px;
-        padding: 12px 16px;
+        background: linear-gradient(145deg, rgba(255,255,255,0.05), rgba(255,255,255,0.02));
+        border: 1px solid rgba(255,255,255,0.09);
+        border-radius: 14px;
+        padding: 14px 16px;
+        box-shadow: 0 4px 20px rgba(0,0,0,0.2);
+    }
+    div[data-testid="stMetric"] label {
+        color: #9ab !important;
     }
 
+    /* دکمه‌ها */
     .stButton > button {
-        border-radius: 10px;
-        font-weight: 600;
-        border: none;
-        transition: all 0.2s;
+        border-radius: 12px !important;
+        font-weight: 700 !important;
+        border: none !important;
+        transition: all 0.22s ease !important;
+        letter-spacing: 0.2px;
+    }
+    .stButton > button[kind="primary"],
+    .stButton > button[data-testid="baseButton-primary"] {
+        background: linear-gradient(135deg, #00c6ff, #7b2cbf) !important;
+        color: white !important;
+        box-shadow: 0 4px 18px rgba(0,198,255,0.3);
     }
     .stButton > button:hover {
-        transform: translateY(-1px);
-        box-shadow: 0 4px 15px rgba(0, 212, 255, 0.25);
+        transform: translateY(-2px) !important;
+        box-shadow: 0 6px 22px rgba(0,212,255,0.35) !important;
+    }
+    .stButton > button[kind="secondary"] {
+        background: rgba(255,255,255,0.06) !important;
+        border: 1px solid rgba(255,255,255,0.12) !important;
+        color: #ddd !important;
     }
 
+    /* سایدبار */
     section[data-testid="stSidebar"] {
-        background: rgba(15, 12, 41, 0.95);
+        background: linear-gradient(180deg, #0d0b20, #12102a);
         border-left: 1px solid rgba(255,255,255,0.06);
     }
+    section[data-testid="stSidebar"] .stMarkdown {
+        color: #ccc;
+    }
 
+    /* جداکننده‌ها */
+    hr, [data-testid="stDivider"] {
+        border-color: rgba(255,255,255,0.08) !important;
+        margin: 1.2rem 0 !important;
+    }
+
+    /* باکس‌های info / success / warning */
+    .stAlert {
+        border-radius: 12px !important;
+        border: 1px solid rgba(255,255,255,0.08) !important;
+    }
+
+    /* جدول‌ها */
     .stDataFrame {
-        border-radius: 12px;
+        border-radius: 14px;
         overflow: hidden;
+        border: 1px solid rgba(255,255,255,0.07);
+    }
+
+    /* نوار پیشرفت */
+    .stProgress > div > div {
+        background: linear-gradient(90deg, #00d4ff, #7b2cbf, #ff6bcb) !important;
+        border-radius: 8px;
+    }
+    .stProgress > div {
+        background: rgba(255,255,255,0.08) !important;
+        border-radius: 8px;
+        height: 12px !important;
+    }
+
+    /* اسلایدرها و اینپوت‌ها */
+    .stSlider, .stNumberInput, .stSelectbox, .stMultiSelect {
+        margin-bottom: 0.4rem;
+    }
+
+    /* کارت وضعیت موتور */
+    .engine-status-card {
+        background: linear-gradient(145deg, rgba(0,212,255,0.08), rgba(123,44,191,0.08));
+        border: 1px solid rgba(0,212,255,0.2);
+        border-radius: 16px;
+        padding: 18px 20px;
+        margin: 12px 0 18px 0;
+        box-shadow: 0 4px 24px rgba(0,0,0,0.25);
+    }
+    .engine-status-title {
+        font-size: 1.05rem;
+        font-weight: 700;
+        color: #00d4ff;
+        margin-bottom: 8px;
+    }
+    .engine-status-detail {
+        font-size: 0.95rem;
+        color: #cde;
+        line-height: 1.7;
+    }
+    .engine-eta {
+        display: inline-block;
+        background: rgba(0,212,255,0.15);
+        color: #7eefff;
+        padding: 3px 12px;
+        border-radius: 20px;
+        font-size: 0.85rem;
+        font-weight: 600;
+        margin-top: 6px;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -845,20 +933,75 @@ def main():
                 st.error("حداقل یک بازه زمانی انتخاب کن.")
             else:
                 try:
-                    from formula_engine import run_full_search, format_top_formulas, HAS_OPTUNA, TIMEFRAMES
-                    st.write(f"موتور: **v3 | {'Optuna' if HAS_OPTUNA else 'Random Search'}**")
-                    st.write(f"تایم‌فریم‌ها: {', '.join(eng_timeframes)} | بازه‌ها: {eng_periods}")
+                    from formula_engine import run_full_search, format_top_formulas, HAS_OPTUNA, TIMEFRAMES, STRATEGY_SPACES
+                    import time as _time
+
+                    n_strat = len(STRATEGY_SPACES)
+                    total_jobs = len(eng_coins) * len(eng_timeframes) * len(eng_periods) * n_strat
+                    # تخمین زمان تقریبی (ثانیه به ازای هر استراتژی)
+                    sec_per_job = 2.5 if HAS_OPTUNA else 1.2
+                    est_total_sec = int(total_jobs * sec_per_job * (eng_trials / 15))
+
+                    tf_labels = {"1h": "۱ساعته", "4h": "۴ساعته", "1d": "روزانه", "1w": "هفتگی"}
+
+                    st.markdown(f"""
+                    <div class="engine-status-card">
+                        <div class="engine-status-title">🔍 موتور فرمول‌یاب v3 آماده اجرا</div>
+                        <div class="engine-status-detail">
+                            موتور: <b>{'Optuna (هوشمند)' if HAS_OPTUNA else 'Random Search'}</b><br>
+                            ارزها: <b>{'، '.join(eng_coins)}</b><br>
+                            تایم‌فریم‌ها: <b>{'، '.join(tf_labels.get(t, t) for t in eng_timeframes)}</b><br>
+                            بازه‌ها: <b>{'، '.join(str(p) + ' روز' for p in eng_periods)}</b><br>
+                            تعداد کل کارها: <b>{total_jobs}</b> &nbsp;|&nbsp; تلاش هر استراتژی: <b>{eng_trials}</b>
+                            <br><span class="engine-eta">⏱ تخمین زمان: حدود {est_total_sec // 60} دقیقه و {est_total_sec % 60} ثانیه</span>
+                        </div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
                     progress = st.progress(0)
-                    status = st.empty()
-                    total_est = len(eng_coins) * len(eng_timeframes) * len(eng_periods) * 8
+                    status_box = st.empty()
+                    detail_box = st.empty()
+                    eta_box = st.empty()
+
                     done = [0]
+                    start_ts = [_time.time()]
+                    current_info = ["در حال آماده‌سازی..."]
 
                     def cb(coin, info):
                         done[0] += 1
-                        progress.progress(min(done[0] / max(total_est, 1), 1.0))
-                        status.text(f"در حال بررسی {coin} → {info} ...")
+                        pct = min(done[0] / max(total_jobs, 1), 1.0)
+                        progress.progress(pct)
 
-                    with st.spinner("موتور در حال جستجو است..."):
+                        # پارس اطلاعات
+                        info_str = str(info)
+                        parts = info_str.split(":")
+                        tf_part = parts[0] if parts else info_str
+                        strat_part = parts[1] if len(parts) > 1 else info_str
+
+                        tf_fa = tf_labels.get(tf_part, tf_part)
+                        current_info[0] = f"{coin} | {tf_fa} | {strat_part}"
+
+                        elapsed = _time.time() - start_ts[0]
+                        if done[0] > 2:
+                            avg_per = elapsed / done[0]
+                            remaining = int(avg_per * (total_jobs - done[0]))
+                            eta_txt = f"{remaining // 60} دقیقه و {remaining % 60} ثانیه"
+                        else:
+                            eta_txt = "در حال محاسبه..."
+
+                        status_box.markdown(f"""
+                        <div class="engine-status-card">
+                            <div class="engine-status-title">⚙️ در حال بررسی...</div>
+                            <div class="engine-status-detail">
+                                <b>الان:</b> {current_info[0]}<br>
+                                پیشرفت: <b>{done[0]}</b> از <b>{total_jobs}</b>
+                                &nbsp;({pct*100:.1f}%)
+                                <br><span class="engine-eta">⏳ باقی‌مانده تقریبی: {eta_txt}</span>
+                            </div>
+                        </div>
+                        """, unsafe_allow_html=True)
+
+                    with st.spinner(""):
                         output = run_full_search(
                             coins=eng_coins,
                             days=max(eng_periods),
@@ -868,8 +1011,19 @@ def main():
                             capital=eng_capital,
                             progress_callback=cb
                         )
+
                     progress.progress(1.0)
-                    status.text("تمام شد!")
+                    elapsed_total = int(_time.time() - start_ts[0])
+                    status_box.markdown(f"""
+                    <div class="engine-status-card">
+                        <div class="engine-status-title">✅ جستجو تمام شد</div>
+                        <div class="engine-status-detail">
+                            تعداد فرمول‌های پیدا شده: <b>{len(output.get('results', []))}</b><br>
+                            زمان کل: <b>{elapsed_total // 60} دقیقه و {elapsed_total % 60} ثانیه</b>
+                        </div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
                     st.session_state["formula_results"] = output
 
                     if enable_telegram and bot_token and chat_id and output.get("results"):

@@ -1,6 +1,10 @@
 """
-Formula Engine - موتور پیدا کردن بهترین فرمول معاملاتی
-Optuna + Walk-Forward + ذخیره تاریخچه + تلگرام
+Formula Engine v3 - موتور پیشرفته پیدا کردن بهترین فرمول معاملاتی
+- چند تایم‌فریم (۱ساعته، ۴ساعته، روزانه، هفتگی)
+- چند بازه زمانی (Walk-Forward چندپنجره‌ای)
+- امتیازدهی پایدارتر (جریمه تعداد کم ترید + پاداش ثبات)
+- Optuna + Random Search
+- ذخیره تاریخچه + تلگرام
 """
 
 import pandas as pd
@@ -9,7 +13,8 @@ import requests
 import time
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import List, Dict, Optional, Callable, Tuple
 import warnings
 warnings.filterwarnings("ignore")
 
@@ -21,8 +26,25 @@ except ImportError:
     HAS_OPTUNA = False
 
 
+# ==================== ثابت‌ها ====================
+HISTORY_FILE = "backtest_history.json"
+RESULTS_FILE = "formula_results.json"
+
+COINS = ["BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "DOGE", "TRX", "LINK", "AVAX"]
+
+# تایم‌فریم‌های پشتیبانی‌شده (کد نوبیتکس)
+TIMEFRAMES = {
+    "1h":  {"resolution": "60",  "label": "۱ ساعته",  "min_bars": 400, "yf_interval": "1h"},
+    "4h":  {"resolution": "240", "label": "۴ ساعته",  "min_bars": 300, "yf_interval": "1h"},  # yf 4h نداره، از 1h می‌گیریم
+    "1d":  {"resolution": "D",   "label": "روزانه",   "min_bars": 120, "yf_interval": "1d"},
+    "1w":  {"resolution": "W",   "label": "هفتگی",    "min_bars": 60,  "yf_interval": "1wk"},
+}
+
+# بازه‌های زمانی پیش‌فرض برای جستجو (روز)
+DEFAULT_PERIODS = [180, 365, 500]
+
+
 def _num(v, default=None, as_int=False):
-    """تبدیل امن به عدد (رشته/numpy هم قبول می‌کند)"""
     if v is None:
         return default
     try:
@@ -37,7 +59,6 @@ def _num(v, default=None, as_int=False):
 
 
 def _coerce_params(p: dict) -> dict:
-    """همه پارامترهای شناخته‌شده را به نوع درست تبدیل می‌کند"""
     if not p:
         return {}
     out = {}
@@ -58,12 +79,7 @@ def _coerce_params(p: dict) -> dict:
     return out
 
 
-HISTORY_FILE = "backtest_history.json"
-RESULTS_FILE = "formula_results.json"
-
-COINS = ["BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "DOGE", "TRX", "LINK", "AVAX"]
-
-
+# ==================== تاریخچه ====================
 def load_history():
     if os.path.exists(HISTORY_FILE):
         try:
@@ -82,7 +98,7 @@ def save_history(history):
 def add_to_history(record: dict):
     history = load_history()
     history.insert(0, record)
-    history = history[:300]
+    history = history[:400]
     save_history(history)
     return history
 
@@ -104,7 +120,13 @@ def send_telegram(bot_token: str, chat_id: str, message: str) -> bool:
         return False
 
 
-def fetch_data(coin: str, days: int = 400, resolution: str = "D"):
+# ==================== دریافت داده ====================
+def fetch_data(coin: str, days: int = 400, resolution: str = "D",
+               timeframe_key: str = "1d") -> Tuple[Optional[pd.DataFrame], Optional[str]]:
+    """
+    دریافت داده از نوبیتکس با fallback به yfinance
+    resolution: کد نوبیتکس (60, 240, D, W)
+    """
     symbol = f"{coin}USDT"
     base_url = "https://apiv2.nobitex.ir/market/udf/history"
     end_ts = int(time.time())
@@ -112,10 +134,10 @@ def fetch_data(coin: str, days: int = 400, resolution: str = "D"):
     all_t, all_o, all_h, all_l, all_c, all_v = [], [], [], [], [], []
     current_to = end_ts
 
-    for _ in range(12):
+    for _ in range(15):
         params = {"symbol": symbol, "resolution": resolution, "from": start_ts, "to": current_to}
         try:
-            r = requests.get(base_url, params=params, headers={"User-Agent": "FormulaEngine/2.0"}, timeout=10)
+            r = requests.get(base_url, params=params, headers={"User-Agent": "FormulaEngine/3.0"}, timeout=12)
             if r.status_code != 200:
                 break
             data = r.json()
@@ -127,14 +149,14 @@ def fetch_data(coin: str, days: int = 400, resolution: str = "D"):
             all_l = data["l"] + all_l
             all_c = data["c"] + all_c
             all_v = data.get("v", [0] * len(data["t"])) + all_v
-            if len(data["t"]) < 500:
+            if len(data["t"]) < 400:
                 break
             current_to = min(data["t"]) - 1
-            time.sleep(0.2)
+            time.sleep(0.15)
         except Exception:
             break
 
-    if all_t and len(all_t) > 30:
+    if all_t and len(all_t) > 40:
         df = pd.DataFrame({
             "open": [float(x) for x in all_o],
             "high": [float(x) for x in all_h],
@@ -145,21 +167,37 @@ def fetch_data(coin: str, days: int = 400, resolution: str = "D"):
         df = df[~df.index.duplicated(keep="first")].sort_index()
         return df, "nobitex"
 
+    # ---------- Fallback: yfinance ----------
     try:
         import yfinance as yf
+        tf = TIMEFRAMES.get(timeframe_key, TIMEFRAMES["1d"])
+        interval = tf.get("yf_interval", "1d")
+        # yfinance محدودیت دارد
+        if interval in ("1h", "60m"):
+            period = f"{min(days, 730)}d"
+        else:
+            period = f"{min(days, 1825)}d"
+
         t = yf.Ticker(f"{coin}-USD")
-        df = t.history(period=f"{min(days, 730)}d", interval="1d")
-        if df is None or df.empty or len(df) < 30:
+        df = t.history(period=period, interval=interval)
+        if df is None or df.empty or len(df) < 40:
             return None, None
         df = df.rename(columns={"Open": "open", "High": "high", "Low": "low", "Close": "close", "Volume": "volume"})
         df = df[["open", "high", "low", "close", "volume"]].dropna()
         if getattr(df.index, "tz", None) is not None:
             df.index = df.index.tz_localize(None)
+        # اگر ۴ ساعته خواسته شده، از ۱ ساعته resample کنیم
+        if timeframe_key == "4h" and interval == "1h":
+            df = df.resample("4h").agg({
+                "open": "first", "high": "max", "low": "min",
+                "close": "last", "volume": "sum"
+            }).dropna()
         return df, "yfinance"
     except Exception:
         return None, None
 
 
+# ==================== اندیکاتورها و بک‌تست ====================
 def prepare(df, p):
     p = _coerce_params(p)
     d = df.copy()
@@ -193,6 +231,8 @@ def prepare(df, p):
             (d["low"] - d["close"].shift()).abs()
         ], axis=1).max(axis=1)
         d["atr"] = tr.rolling(p["atr_period"]).mean()
+    if "vol_ma" in p:
+        d["vol_ma"] = d["volume"].rolling(p["vol_ma"]).mean()
     return d.dropna()
 
 
@@ -200,7 +240,6 @@ def backtest(df, strategy, p, capital=20.0, fee=0.0025, sl=None, tp=None):
     p = _coerce_params(p)
     sl = _num(sl, default=None, as_int=False)
     tp = _num(tp, default=None, as_int=False)
-    # اگر rsi_os/ob نبود مقدار پیش‌فرض
     if strategy in ("rsi", "rsi_ema"):
         p.setdefault("rsi_os", 30)
         p.setdefault("rsi_ob", 70)
@@ -260,6 +299,15 @@ def backtest(df, strategy, p, capital=20.0, fee=0.0025, sl=None, tp=None):
                     sig = 1
                 elif prev["ema_f"] >= prev["ema_s"] and row["ema_f"] < row["ema_s"]:
                     sig = -1
+            elif strategy == "ema_vol":
+                # EMA + فیلتر حجم
+                vol_ok = True
+                if "vol_ma" in d.columns:
+                    vol_ok = row["volume"] > row["vol_ma"] * 0.8
+                if prev["ema_f"] <= prev["ema_s"] and row["ema_f"] > row["ema_s"] and vol_ok:
+                    sig = 1
+                elif prev["ema_f"] >= prev["ema_s"] and row["ema_f"] < row["ema_s"]:
+                    sig = -1
         except Exception:
             sig = 0
 
@@ -310,13 +358,27 @@ def backtest(df, strategy, p, capital=20.0, fee=0.0025, sl=None, tp=None):
     neg_pnl = sum(x for x in pnls if x < 0)
     pf = abs(pos_pnl / neg_pnl) if neg_pnl != 0 else (999 if pos_pnl > 0 else 0)
     returns = eq.pct_change().dropna()
-    sharpe = float(returns.mean() / returns.std() * np.sqrt(365)) if len(returns) > 5 and returns.std() > 0 else 0
+    # annualization تقریبی بر اساس تعداد کندل
+    bars_per_year = max(len(d) / max((d.index[-1] - d.index[0]).days / 365.25, 0.1), 50)
+    sharpe = float(returns.mean() / returns.std() * np.sqrt(bars_per_year)) if len(returns) > 5 and returns.std() > 0 else 0
 
-    score = ret * 0.5 + sharpe * 8 - abs(dd) * 0.35 + (winrate - 50) * 0.15
-    if total_trades < 4:
-        score -= 25
-    if total_trades > 100:
-        score -= 8
+    # ----- امتیاز بهبودیافته -----
+    score = ret * 0.45 + sharpe * 7 - abs(dd) * 0.4 + (winrate - 50) * 0.12
+    # جریمه سنگین برای تعداد کم ترید
+    if total_trades < 5:
+        score -= 30
+    elif total_trades < 8:
+        score -= 12
+    elif total_trades < 12:
+        score -= 4
+    # جریمه ترید خیلی زیاد (احتمال overfit یا کارمزد)
+    if total_trades > 120:
+        score -= 10
+    # پاداش profit factor خوب
+    if pf > 1.5:
+        score += 5
+    if pf > 2.0:
+        score += 4
 
     return {
         "return": round(float(ret), 2),
@@ -330,18 +392,19 @@ def backtest(df, strategy, p, capital=20.0, fee=0.0025, sl=None, tp=None):
     }
 
 
+# ==================== فضای پارامترها ====================
 STRATEGY_SPACES = {
     "sma_cross": {
         "sma_fast": [5, 8, 10, 12, 15, 20],
         "sma_slow": [25, 30, 40, 50, 60],
-        "sl": [None, 2.5, 3.5, 5],
-        "tp": [None, 5, 8, 12],
+        "sl": [None, 2.5, 3.5, 5, 7],
+        "tp": [None, 5, 8, 12, 15],
     },
     "ema_cross": {
-        "ema_fast": [5, 8, 12, 15],
+        "ema_fast": [5, 8, 12, 15, 20],
         "ema_slow": [21, 26, 35, 50],
-        "sl": [None, 2.5, 3.5, 5],
-        "tp": [None, 5, 8, 12],
+        "sl": [None, 2.5, 3.5, 5, 7],
+        "tp": [None, 5, 8, 12, 15],
     },
     "rsi": {
         "rsi_period": [7, 10, 14, 21],
@@ -354,30 +417,37 @@ STRATEGY_SPACES = {
         "macd_fast": [8, 12],
         "macd_slow": [21, 26],
         "macd_signal": [7, 9],
-        "sl": [None, 3, 4],
-        "tp": [None, 6, 10],
+        "sl": [None, 3, 4, 5],
+        "tp": [None, 6, 10, 12],
     },
     "bollinger": {
         "bb_period": [15, 20, 25],
         "bb_std": [1.5, 2.0, 2.5],
-        "sl": [None, 3, 4],
-        "tp": [None, 5, 8],
+        "sl": [None, 3, 4, 5],
+        "tp": [None, 5, 8, 10],
     },
     "rsi_ema": {
-        "ema_fast": [8, 12],
+        "ema_fast": [8, 12, 15],
         "ema_slow": [26, 35],
         "rsi_period": [10, 14],
         "rsi_os": [25, 30, 35],
         "rsi_ob": [65, 70, 75],
-        "sl": [None, 3, 4],
-        "tp": [None, 6, 10],
+        "sl": [None, 3, 4, 5],
+        "tp": [None, 6, 10, 12],
     },
     "ema_atr": {
-        "ema_fast": [8, 12],
-        "ema_slow": [26, 35],
+        "ema_fast": [8, 12, 15],
+        "ema_slow": [26, 35, 50],
         "atr_period": [10, 14],
-        "sl": [2.5, 3.5, 5],
-        "tp": [5, 8, 12],
+        "sl": [2.5, 3.5, 5, 7],
+        "tp": [5, 8, 12, 15],
+    },
+    "ema_vol": {
+        "ema_fast": [8, 12, 15],
+        "ema_slow": [26, 35, 50],
+        "vol_ma": [10, 20],
+        "sl": [None, 3, 4, 5],
+        "tp": [None, 6, 10, 12],
     },
 }
 
@@ -410,25 +480,122 @@ def _clean_params(p):
     return p, sl, tp
 
 
-def optimize_coin(coin, days=365, n_trials=20, capital=20.0,
-                  bot_token=None, chat_id=None, progress_callback=None):
-    df, src = fetch_data(coin, days=days)
-    if df is None or len(df) < 80:
+# ==================== Walk-Forward چندپنجره‌ای ====================
+def multi_window_score(df: pd.DataFrame, strategy: str, params_full: dict,
+                       capital: float = 20.0, n_windows: int = 3) -> Dict:
+    """
+    داده را به چند پنجره تقسیم می‌کند و میانگین امتیاز + ثبات را محاسبه می‌کند.
+    """
+    p, sl, tp = _clean_params(_coerce_params(params_full))
+    n = len(df)
+    if n < 100:
+        res = backtest(df, strategy, p, capital=capital, sl=sl, tp=tp)
+        if not res:
+            return None
+        return {
+            "avg_return": res["return"],
+            "avg_score": res["score"],
+            "avg_trades": res["trades"],
+            "avg_dd": res["max_dd"],
+            "avg_winrate": res["winrate"],
+            "avg_sharpe": res["sharpe"],
+            "stability": 0.5,
+            "windows": [res],
+            "final_test": res,
+        }
+
+    window_size = n // (n_windows + 1)
+    if window_size < 50:
+        window_size = max(50, n // 3)
+        n_windows = max(1, n // window_size - 1)
+
+    results = []
+    for i in range(n_windows):
+        start = i * window_size
+        end = start + window_size * 2  # train+test تقریبی
+        if end > n:
+            end = n
+        if end - start < 60:
+            continue
+        # داخل هر پنجره: ۷۰٪ اول train-like، ۳۰٪ آخر test-like
+        split = start + int((end - start) * 0.7)
+        test_df = df.iloc[split:end]
+        if len(test_df) < 25:
+            continue
+        res = backtest(test_df, strategy, p, capital=capital, sl=sl, tp=tp)
+        if res:
+            results.append(res)
+
+    if not results:
+        res = backtest(df.iloc[int(n*0.7):], strategy, p, capital=capital, sl=sl, tp=tp)
+        if not res:
+            return None
+        results = [res]
+
+    returns = [r["return"] for r in results]
+    scores = [r["score"] for r in results]
+    trades = [r["trades"] for r in results]
+    dds = [r["max_dd"] for r in results]
+    wrs = [r["winrate"] for r in results]
+    sharpes = [r["sharpe"] for r in results]
+
+    avg_ret = float(np.mean(returns))
+    avg_score = float(np.mean(scores))
+    # ثبات: هرچه انحراف معیار بازدهی کمتر باشد بهتر
+    std_ret = float(np.std(returns)) if len(returns) > 1 else 0
+    stability = max(0.0, 1.0 - (std_ret / (abs(avg_ret) + 15)))
+
+    # امتیاز نهایی با در نظر گرفتن ثبات
+    robust = avg_score * 0.65 + (stability * 25) + (min(np.mean(trades), 30) * 0.15)
+    if avg_ret < 0:
+        robust -= 8
+
+    return {
+        "avg_return": round(avg_ret, 2),
+        "avg_score": round(avg_score, 2),
+        "avg_trades": round(float(np.mean(trades)), 1),
+        "avg_dd": round(float(np.mean(dds)), 2),
+        "avg_winrate": round(float(np.mean(wrs)), 1),
+        "avg_sharpe": round(float(np.mean(sharpes)), 2),
+        "stability": round(stability, 3),
+        "robust_score": round(robust, 2),
+        "windows": results,
+        "final_test": results[-1] if results else None,
+    }
+
+
+# ==================== بهینه‌سازی یک ارز + یک تایم‌فریم ====================
+def optimize_coin_tf(coin: str, timeframe_key: str = "1d", days: int = 400,
+                     n_trials: int = 25, capital: float = 20.0,
+                     strategies: Optional[List[str]] = None,
+                     bot_token: str = None, chat_id: str = None,
+                     progress_callback: Callable = None) -> List[Dict]:
+    """
+    بهینه‌سازی روی یک ارز و یک تایم‌فریم خاص
+    """
+    tf = TIMEFRAMES.get(timeframe_key, TIMEFRAMES["1d"])
+    resolution = tf["resolution"]
+    min_bars = tf["min_bars"]
+
+    df, src = fetch_data(coin, days=days, resolution=resolution, timeframe_key=timeframe_key)
+    if df is None or len(df) < min_bars:
         if progress_callback:
-            progress_callback(coin, "no_data")
+            progress_callback(coin, f"{timeframe_key}:no_data")
         return []
 
-    split = int(len(df) * 0.7)
-    train_df = df.iloc[:split]
-    test_df = df.iloc[split:]
-    results = []
+    if strategies is None:
+        strategies = list(STRATEGY_SPACES.keys())
 
-    for strat in STRATEGY_SPACES.keys():
-        best_score = -99999
+    results = []
+    for strat in strategies:
         best_params_full = None
-        best_train = None
+        best_train_score = -99999
 
         try:
+            # تقسیم ساده برای بهینه‌سازی
+            split = int(len(df) * 0.65)
+            train_df = df.iloc[:split]
+
             if HAS_OPTUNA:
                 def objective(trial):
                     raw = sample_params(strat, trial)
@@ -439,53 +606,57 @@ def optimize_coin(coin, days=365, n_trials=20, capital=20.0,
                 study = optuna.create_study(direction="maximize")
                 study.optimize(objective, n_trials=n_trials, show_progress_bar=False)
                 raw_best = dict(study.best_params)
-                p, sl, tp = _clean_params(raw_best)
-                best_train = backtest(train_df, strat, p, capital=capital, sl=sl, tp=tp)
-                best_params_full = {**p, "sl": sl, "tp": tp}
+                best_params_full = raw_best
             else:
                 for _ in range(n_trials):
                     raw = sample_params(strat)
                     p, sl, tp = _clean_params(raw)
                     res = backtest(train_df, strat, p, capital=capital, sl=sl, tp=tp)
-                    if res and res["score"] > best_score:
-                        best_score = res["score"]
-                        best_train = res
+                    if res and res["score"] > best_train_score:
+                        best_train_score = res["score"]
                         best_params_full = {**p, "sl": sl, "tp": tp}
 
-            if not best_train or not best_params_full:
+            if not best_params_full:
                 continue
 
-            p, sl, tp = _clean_params(_coerce_params(best_params_full))
-            test_res = backtest(test_df, strat, p, capital=capital, sl=sl, tp=tp)
-            if not test_res:
+            # ارزیابی چندپنجره‌ای روی کل داده
+            mw = multi_window_score(df, strat, best_params_full, capital=capital, n_windows=3)
+            if not mw or not mw.get("final_test"):
                 continue
-            # نتایج بدون ترید را رد کن (سیگنال تولید نشده)
-            if test_res.get("trades", 0) < 1 and best_train.get("trades", 0) < 1:
+
+            test_res = mw["final_test"]
+            if test_res.get("trades", 0) < 2 and mw["avg_trades"] < 2:
                 continue
 
             item = {
                 "coin": coin,
                 "strategy": strat,
+                "timeframe": timeframe_key,
+                "timeframe_label": tf["label"],
+                "days": days,
                 "params": best_params_full,
                 "source": src,
-                "train": best_train,
                 "test": test_res,
-                "robust_score": round(test_res["score"] * 0.7 + best_train["score"] * 0.3, 2),
+                "avg_return": mw["avg_return"],
+                "avg_trades": mw["avg_trades"],
+                "avg_dd": mw["avg_dd"],
+                "avg_winrate": mw["avg_winrate"],
+                "stability": mw["stability"],
+                "robust_score": mw["robust_score"],
             }
             results.append(item)
 
+            # ذخیره در تاریخچه
             record = {
-                "id": datetime.now().strftime("%Y%m%d_%H%M%S") + f"_{coin}_{strat}",
+                "id": datetime.now().strftime("%Y%m%d_%H%M%S") + f"_{coin}_{timeframe_key}_{strat}",
                 "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "coin": coin,
-                "timeframe": "روزانه",
+                "timeframe": tf["label"],
+                "timeframe_key": timeframe_key,
                 "days": days,
                 "strategy": strat,
                 "source": src or "unknown",
                 "fee_pct": 0.25,
-                "position_size": 100,
-                "stop_loss": str(best_params_full.get("sl")),
-                "take_profit": str(best_params_full.get("tp")),
                 "params": best_params_full,
                 "stats": {
                     "initial_capital": capital,
@@ -496,66 +667,104 @@ def optimize_coin(coin, days=365, n_trials=20, capital=20.0,
                     "total_trades": test_res["trades"],
                     "profit_factor": test_res["profit_factor"],
                     "sharpe": test_res["sharpe"],
-                    "avg_win": 0,
-                    "avg_loss": 0,
                 },
-                "train_return": best_train["return"],
-                "test_return": test_res["return"],
-                "robust_score": item["robust_score"],
+                "avg_return": mw["avg_return"],
+                "stability": mw["stability"],
+                "robust_score": mw["robust_score"],
                 "from_engine": True,
             }
             add_to_history(record)
 
             if bot_token and chat_id:
                 msg = (
-                    f"🔬 <b>موتور فرمول</b> | {coin} | {strat}\n"
-                    f"بازدهی تست: <b>{test_res['return']:+.1f}%</b>\n"
-                    f"Train: {best_train['return']:+.1f}% | DD: {test_res['max_dd']}%\n"
-                    f"Winrate: {test_res['winrate']}% | ترید: {test_res['trades']}\n"
-                    f"امتیاز پایداری: {item['robust_score']}\n"
-                    f"پارامتر: <code>{best_params_full}</code>"
+                    f"🔬 <b>موتور فرمول v3</b> | {coin} | {tf['label']} | {strat}\n"
+                    f"بازدهی میانگین: <b>{mw['avg_return']:+.1f}%</b>\n"
+                    f"آخرین پنجره: {test_res['return']:+.1f}% | DD: {test_res['max_dd']}%\n"
+                    f"Winrate: {mw['avg_winrate']}% | ترید میانگین: {mw['avg_trades']}\n"
+                    f"ثبات: {mw['stability']} | امتیاز: {mw['robust_score']}\n"
+                    f"<code>{best_params_full}</code>"
                 )
                 send_telegram(bot_token, chat_id, msg)
 
         except Exception:
             if progress_callback:
-                progress_callback(coin, f"error:{strat}")
+                progress_callback(coin, f"error:{timeframe_key}:{strat}")
             continue
 
         if progress_callback:
-            progress_callback(coin, strat)
+            progress_callback(coin, f"{timeframe_key}:{strat}")
 
     results.sort(key=lambda x: x["robust_score"], reverse=True)
     return results
 
 
+# ==================== جستجوی کامل ====================
 def run_full_search(coins=None, days=365, n_trials=20, capital=20.0,
-                    bot_token=None, chat_id=None, progress_callback=None):
+                    timeframes=None, periods=None,
+                    strategies=None,
+                    bot_token=None, chat_id=None,
+                    progress_callback=None):
+    """
+    جستجوی کامل روی چند ارز × چند تایم‌فریم × (اختیاری چند بازه)
+
+    پارامترها:
+        coins: لیست ارزها
+        days: بازه اصلی داده (اگر periods داده نشود)
+        timeframes: لیست کلید تایم‌فریم مثل ["1h", "4h", "1d"]
+        periods: لیست بازه‌های روز مثل [180, 365, 500] — اگر None باشد فقط از days استفاده می‌شود
+        n_trials: تعداد تلاش Optuna برای هر استراتژی
+    """
     if coins is None:
         coins = COINS
+    if timeframes is None:
+        timeframes = ["1d"]          # پیش‌فرض فقط روزانه (سازگاری با نسخه قبل)
+    if periods is None:
+        periods = [days]
+
     all_results = []
+    total_jobs = len(coins) * len(timeframes) * len(periods)
+    done_jobs = [0]
 
     for coin in coins:
-        try:
-            res = optimize_coin(
-                coin, days=days, n_trials=n_trials, capital=capital,
-                bot_token=bot_token, chat_id=chat_id,
-                progress_callback=progress_callback,
-            )
-            if res:
-                all_results.extend(res)
-        except Exception:
-            if progress_callback:
-                progress_callback(coin, "failed")
-            continue
+        for tf_key in timeframes:
+            if tf_key not in TIMEFRAMES:
+                continue
+            for period in periods:
+                try:
+                    res = optimize_coin_tf(
+                        coin=coin,
+                        timeframe_key=tf_key,
+                        days=period,
+                        n_trials=n_trials,
+                        capital=capital,
+                        strategies=strategies,
+                        bot_token=bot_token,
+                        chat_id=chat_id,
+                        progress_callback=progress_callback,
+                    )
+                    if res:
+                        all_results.extend(res)
+                except Exception:
+                    if progress_callback:
+                        progress_callback(coin, f"failed:{tf_key}:{period}")
+                done_jobs[0] += 1
+                if progress_callback:
+                    progress_callback(coin, f"progress:{done_jobs[0]}/{total_jobs}")
 
     all_results.sort(key=lambda x: x["robust_score"], reverse=True)
 
     output = {
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "engine_version": "3.0",
         "settings": {
-            "days": days, "n_trials": n_trials, "capital": capital,
-            "optuna": HAS_OPTUNA, "coins": coins,
+            "days": days,
+            "periods": periods,
+            "n_trials": n_trials,
+            "capital": capital,
+            "optuna": HAS_OPTUNA,
+            "coins": coins,
+            "timeframes": timeframes,
+            "strategies": strategies or list(STRATEGY_SPACES.keys()),
         },
         "results": all_results,
     }
@@ -563,27 +772,50 @@ def run_full_search(coins=None, days=365, n_trials=20, capital=20.0,
         json.dump(output, f, ensure_ascii=False, indent=2, default=str)
 
     if bot_token and chat_id and all_results:
-        msg = format_top_formulas(all_results, top_n=10)
+        msg = format_top_formulas(all_results, top_n=12)
         send_telegram(bot_token, chat_id, msg)
 
     return output
 
 
 def format_top_formulas(results, top_n=10):
-    lines = ["🏆 <b>بهترین فرمول‌های پیدا شده</b>\n"]
+    lines = ["🏆 <b>بهترین فرمول‌های پیدا شده (موتور v3)</b>\n"]
     for i, r in enumerate(results[:top_n], 1):
-        t = r["test"]
+        t = r.get("test") or {}
+        tf_label = r.get("timeframe_label") or r.get("timeframe", "?")
         lines.append(
-            f"{i}. <b>{r['coin']}</b> | {r['strategy']}\n"
-            f"   بازدهی تست: <b>{t['return']:+.1f}%</b> | WR: {t['winrate']}% | "
-            f"DD: {t['max_dd']}% | ترید: {t['trades']}\n"
+            f"{i}. <b>{r['coin']}</b> | {tf_label} | {r['strategy']}\n"
+            f"   بازدهی میانگین: <b>{r.get('avg_return', t.get('return', 0)):+.1f}%</b> | "
+            f"WR: {r.get('avg_winrate', t.get('winrate', 0))}% | "
+            f"DD: {r.get('avg_dd', t.get('max_dd', 0))}% | "
+            f"ترید: {r.get('avg_trades', t.get('trades', 0))}\n"
+            f"   ثبات: {r.get('stability', 0)} | امتیاز: {r.get('robust_score', 0)}\n"
             f"   <code>{r['params']}</code>\n"
         )
     return "\n".join(lines)
 
 
+# سازگاری با نسخه قبلی
+def optimize_coin(coin, days=365, n_trials=20, capital=20.0,
+                  bot_token=None, chat_id=None, progress_callback=None):
+    """رابط قدیمی — فقط تایم‌فریم روزانه"""
+    return optimize_coin_tf(
+        coin=coin, timeframe_key="1d", days=days, n_trials=n_trials,
+        capital=capital, bot_token=bot_token, chat_id=chat_id,
+        progress_callback=progress_callback
+    )
+
+
 if __name__ == "__main__":
-    print("Formula Engine | Optuna:", HAS_OPTUNA)
-    out = run_full_search(coins=["BTC", "ETH"], n_trials=12, days=300)
+    print("Formula Engine v3 | Optuna:", HAS_OPTUNA)
+    print("Timeframes:", list(TIMEFRAMES.keys()))
+    out = run_full_search(
+        coins=["BTC", "SOL"],
+        timeframes=["1d", "4h"],
+        periods=[300],
+        n_trials=12,
+        capital=20.0
+    )
     print(format_top_formulas(out["results"], 10))
+    print("Total:", len(out["results"]))
     print("Saved to", RESULTS_FILE)

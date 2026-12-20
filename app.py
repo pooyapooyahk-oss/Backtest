@@ -755,50 +755,67 @@ def main():
 
     # ----- تب ۷: موتور فرمول‌یاب -----
     with tab7:
-        st.subheader("🤖 موتور پیدا کردن بهترین فرمول")
+        st.subheader("🤖 موتور پیدا کردن بهترین فرمول (نسخه ۳)")
         st.markdown("""
-        این موتور به‌صورت خودکار روی چند ارز و چند استراتژی، پارامترهای مختلف را تست می‌کند  
-        و با روش **Walk-Forward** بهترین فرمول‌های پایدار را پیدا می‌کند.
+        این موتور روی **چند تایم‌فریم** و **چند بازه زمانی** جستجو می‌کند،  
+        با روش **Walk-Forward چندپنجره‌ای** فرمول‌های پایدار را پیدا و رتبه‌بندی می‌کند.
         """)
 
-        col_a, col_b, col_c = st.columns(3)
+        col_a, col_b = st.columns(2)
         with col_a:
             eng_coins = st.multiselect(
                 "ارزها برای جستجو",
                 list(COINS.keys()),
-                default=["BTC", "ETH", "SOL", "XRP"]
+                default=["BTC", "ETH", "SOL"]
+            )
+            eng_timeframes = st.multiselect(
+                "تایم‌فریم‌ها",
+                options=["1h", "4h", "1d", "1w"],
+                default=["4h", "1d"],
+                format_func=lambda x: {"1h": "۱ ساعته", "4h": "۴ ساعته", "1d": "روزانه", "1w": "هفتگی"}.get(x, x),
+                help="هر تایم‌فریم جداگانه بهینه‌سازی می‌شود"
             )
         with col_b:
-            eng_days = st.slider("بازه داده (روز)", 180, 800, 365, key="eng_days")
-        with col_c:
-            eng_trials = st.slider("تعداد تلاش برای هر استراتژی", 10, 80, 25, key="eng_trials",
+            eng_periods = st.multiselect(
+                "بازه‌های زمانی (روز)",
+                options=[180, 270, 365, 500, 700],
+                default=[365],
+                help="موتور روی هر بازه جداگانه جستجو می‌کند"
+            )
+            eng_trials = st.slider("تعداد تلاش برای هر استراتژی", 8, 60, 20, key="eng_trials",
                                    help="هرچه بیشتر = دقیق‌تر ولی کندتر")
+            eng_capital = st.number_input("سرمایه فرضی (دلار)", 10.0, 1000.0, 20.0, key="eng_cap")
 
-        eng_capital = st.number_input("سرمایه فرضی", 10.0, 1000.0, 20.0, key="eng_cap")
-
-        st.info("⏱ بسته به تعداد ارز و تلاش‌ها، ممکن است چند دقیقه تا نیم ساعت طول بکشد.")
+        st.info("⏱ با چند تایم‌فریم و چند بازه، زمان اجرا بیشتر می‌شود. برای تست اول فقط یک تایم‌فریم و یک بازه انتخاب کن.")
 
         if st.button("🚀 شروع جستجوی فرمول", type="primary", use_container_width=True):
             if not eng_coins:
                 st.error("حداقل یک ارز انتخاب کن.")
+            elif not eng_timeframes:
+                st.error("حداقل یک تایم‌فریم انتخاب کن.")
+            elif not eng_periods:
+                st.error("حداقل یک بازه زمانی انتخاب کن.")
             else:
                 try:
-                    from formula_engine import run_full_search, format_top_formulas, HAS_OPTUNA
-                    st.write(f"موتور: **{'Optuna (هوشمند)' if HAS_OPTUNA else 'Grid/Random Search'}**")
+                    from formula_engine import run_full_search, format_top_formulas, HAS_OPTUNA, TIMEFRAMES
+                    st.write(f"موتور: **v3 | {'Optuna' if HAS_OPTUNA else 'Random Search'}**")
+                    st.write(f"تایم‌فریم‌ها: {', '.join(eng_timeframes)} | بازه‌ها: {eng_periods}")
                     progress = st.progress(0)
                     status = st.empty()
-                    total = len(eng_coins)
+                    total_est = len(eng_coins) * len(eng_timeframes) * len(eng_periods) * 8
                     done = [0]
 
-                    def cb(coin, strat):
-                        done[0] += 0.1
-                        progress.progress(min(done[0] / (total * 7), 1.0))
-                        status.text(f"در حال بررسی {coin} → {strat} ...")
+                    def cb(coin, info):
+                        done[0] += 1
+                        progress.progress(min(done[0] / max(total_est, 1), 1.0))
+                        status.text(f"در حال بررسی {coin} → {info} ...")
 
-                    with st.spinner("موتور در حال کار است..."):
+                    with st.spinner("موتور در حال جستجو است..."):
                         output = run_full_search(
                             coins=eng_coins,
-                            days=eng_days,
+                            days=max(eng_periods),
+                            periods=eng_periods,
+                            timeframes=eng_timeframes,
                             n_trials=eng_trials,
                             capital=eng_capital,
                             progress_callback=cb
@@ -807,9 +824,8 @@ def main():
                     status.text("تمام شد!")
                     st.session_state["formula_results"] = output
 
-                    # ارسال به تلگرام
                     if enable_telegram and bot_token and chat_id and output.get("results"):
-                        msg = format_top_formulas(output["results"], top_n=8)
+                        msg = format_top_formulas(output["results"], top_n=10)
                         send_telegram(bot_token, chat_id, msg)
 
                     st.success(f"✅ {len(output.get('results', []))} فرمول بررسی و رتبه‌بندی شد.")
@@ -822,40 +838,41 @@ def main():
             output = st.session_state["formula_results"]
             results = output.get("results", [])
             if results:
-                st.subheader("🏆 رتبه‌بندی بهترین فرمول‌ها (بر اساس Walk-Forward)")
+                st.subheader("🏆 رتبه‌بندی بهترین فرمول‌ها (پایداری چندپنجره‌ای)")
                 rows = []
-                for i, r in enumerate(results[:30], 1):
-                    t = r["test"]
+                for i, r in enumerate(results[:40], 1):
+                    t = r.get("test") or {}
                     rows.append({
                         "رتبه": i,
                         "ارز": r["coin"],
+                        "تایم‌فریم": r.get("timeframe_label") or r.get("timeframe", "-"),
                         "استراتژی": r["strategy"],
-                        "بازدهی تست %": t["return"],
-                        "Winrate %": t["winrate"],
-                        "Max DD %": t["max_dd"],
-                        "تریدها": t["trades"],
-                        "Sharpe": t["sharpe"],
-                        "امتیاز پایداری": r["robust_score"],
-                        "پارامترها": str(r["params"])
+                        "بازدهی میانگین %": r.get("avg_return", t.get("return")),
+                        "Winrate %": r.get("avg_winrate", t.get("winrate")),
+                        "Max DD %": r.get("avg_dd", t.get("max_dd")),
+                        "ترید میانگین": r.get("avg_trades", t.get("trades")),
+                        "ثبات": r.get("stability"),
+                        "امتیاز پایداری": r.get("robust_score"),
+                        "پارامترها": str(r.get("params")),
                     })
-                st.dataframe(pd.DataFrame(rows), use_container_width=True, height=400)
+                st.dataframe(pd.DataFrame(rows), use_container_width=True, height=420)
 
-                # بهترین هر ارز
-                st.subheader("بهترین فرمول هر ارز")
-                best_per_coin = {}
+                st.subheader("بهترین فرمول هر ارز + تایم‌فریم")
+                best_keys = {}
                 for r in results:
-                    c = r["coin"]
-                    if c not in best_per_coin:
-                        best_per_coin[c] = r
-                for c, r in best_per_coin.items():
-                    t = r["test"]
+                    key = f"{r['coin']}_{r.get('timeframe', '1d')}"
+                    if key not in best_keys:
+                        best_keys[key] = r
+                for key, r in best_keys.items():
+                    t = r.get("test") or {}
                     st.markdown(
-                        f"**{c}** → `{r['strategy']}` | "
-                        f"بازدهی: **{t['return']:+.1f}%** | Winrate: {t['winrate']}% | "
-                        f"DD: {t['max_dd']}% | پارامترها: `{r['params']}`"
+                        f"**{r['coin']}** ({r.get('timeframe_label', r.get('timeframe'))}) → `{r['strategy']}` | "
+                        f"میانگین: **{r.get('avg_return', t.get('return', 0)):+.1f}%** | "
+                        f"ثبات: {r.get('stability', 0)} | "
+                        f"امتیاز: {r.get('robust_score', 0)} | "
+                        f"`{r.get('params')}`"
                     )
 
-                # دانلود
                 st.download_button(
                     "دانلود نتایج کامل (JSON)",
                     json.dumps(output, ensure_ascii=False, indent=2, default=str).encode("utf-8"),

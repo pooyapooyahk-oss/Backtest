@@ -662,13 +662,12 @@ def main():
                     st.error("خطا در ارسال. توکن و چت‌آیدی را چک کن.")
 
     # ---------- تب‌ها ----------
-    tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
         "📥 داده و نمودار",
         "📊 اندیکاتورها",
         "🧠 استراتژی و فیلتر",
-        "▶️ اجرای بک‌تست",
-        "📈 نتایج و آمار",
-        "📜 تاریخچه بک‌تست‌ها",
+        "📊 داشبورد کلی",
+        "📜 تاریخچه",
         "🤖 موتور فرمول‌یاب"
     ])
 
@@ -783,111 +782,157 @@ def main():
         - **RSI + EMA**: ترکیب روند (EMA) + مومنتوم (RSI)
         """)
 
-    # ----- تب ۴: اجرای بک‌تست -----
+    # ----- تب ۴: داشبورد کلی -----
     with tab4:
-        st.subheader("اجرای بک‌تست")
+        st.subheader("📊 داشبورد کلی عملکرد")
+        st.caption("خلاصه تمام تحلیل‌ها و فرمول‌هایی که تا الان بررسی شده‌اند")
 
-        if st.button("🚀 شروع بک‌تست", type="primary", use_container_width=True):
-            with st.spinner("در حال اجرای بک‌تست..."):
-                df_bt = add_indicators(df, ind_params)
-                equity_df, trades_df, stats = run_backtest(
-                    df_bt, strategy, ind_params,
-                    initial_capital=initial_capital,
-                    fee=fee,
-                    position_size_pct=position_size,
-                    stop_loss=stop_loss,
-                    take_profit=take_profit
-                )
+        history = load_history()
+        formula_cache = []
+        if os.path.exists("formula_results.json"):
+            try:
+                with open("formula_results.json", "r", encoding="utf-8") as f:
+                    fr = json.load(f)
+                    formula_cache = fr.get("results", [])
+            except Exception:
+                formula_cache = []
 
-                # ذخیره در session
-                st.session_state["equity"] = equity_df
-                st.session_state["trades"] = trades_df
-                st.session_state["stats"] = stats
-                st.session_state["df_bt"] = df_bt
-                st.session_state["strategy"] = strategy
-
-                # ساخت رکورد تاریخچه
-                record = {
-                    "id": datetime.now().strftime("%Y%m%d_%H%M%S"),
-                    "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "coin": coin,
-                    "timeframe": resolution_label,
-                    "days": days,
-                    "strategy": strategy,
-                    "source": src_name,
-                    "fee_pct": fee * 100,
-                    "position_size": position_size,
-                    "stop_loss": f"{stop_loss}%" if stop_loss else "غیرفعال",
-                    "take_profit": f"{take_profit}%" if take_profit else "غیرفعال",
-                    "params": {
-                        "sma_fast": ind_params.get("sma_fast"),
-                        "sma_slow": ind_params.get("sma_slow"),
-                        "ema_fast": ind_params.get("ema_fast"),
-                        "ema_slow": ind_params.get("ema_slow"),
-                        "rsi_period": ind_params.get("rsi_period"),
-                        "rsi_oversold": ind_params.get("rsi_oversold"),
-                        "rsi_overbought": ind_params.get("rsi_overbought"),
-                        "macd_fast": ind_params.get("macd_fast"),
-                        "macd_slow": ind_params.get("macd_slow"),
-                    },
-                    "stats": stats,
-                    "trades_count": len(trades_df) if not trades_df.empty else 0
-                }
-
-                # ذخیره تاریخچه
-                add_to_history(record)
-                st.session_state["last_record"] = record
-
-                # ارسال به تلگرام
-                if enable_telegram and bot_token and chat_id:
-                    msg = format_telegram_message(record)
-                    ok = send_telegram(bot_token, chat_id, msg)
-                    if ok:
-                        st.success("✅ نتیجه بک‌تست در تاریخچه ذخیره و به تلگرام ارسال شد!")
-                    else:
-                        st.warning("تاریخچه ذخیره شد ولی ارسال تلگرام ناموفق بود.")
-                else:
-                    st.success("✅ بک‌تست انجام و در تاریخچه ذخیره شد!")
-
-    # ----- تب ۵: نتایج -----
-    with tab5:
-        st.subheader("نتایج بک‌تست")
-
-        if "stats" not in st.session_state:
-            st.warning("هنوز بک‌تستی اجرا نشده. به تب «اجرای بک‌تست» بروید.")
+        if not history and not formula_cache:
+            st.info("هنوز داده‌ای برای نمایش وجود ندارد. اول از موتور فرمول‌یاب استفاده کن.")
         else:
-            stats = st.session_state["stats"]
-            equity_df = st.session_state["equity"]
-            trades_df = st.session_state["trades"]
+            # ----- آمار کلی -----
+            total_tests = len(history)
+            returns = [h.get("stats", {}).get("total_return_pct", 0) or 0 for h in history]
+            profitable = [r for r in returns if r > 0]
+            losing = [r for r in returns if r <= 0]
+            avg_ret = sum(returns) / len(returns) if returns else 0
+            best_ret = max(returns) if returns else 0
+            worst_ret = min(returns) if returns else 0
+            total_trades = sum(h.get("stats", {}).get("total_trades", 0) or 0 for h in history)
+            coins_tested = sorted(set(h.get("coin") for h in history if h.get("coin")))
+            strategies_tested = sorted(set(str(h.get("strategy")) for h in history if h.get("strategy")))
 
-            c1, c2, c3, c4 = st.columns(4)
-            c1.metric("سرمایه نهایی", f"${stats['final_capital']:.2f}", f"{stats['total_return_pct']:+.2f}%")
-            c2.metric("حداکثر افت سرمایه", f"{stats['max_drawdown_pct']:.2f}%")
-            c3.metric("نرخ برد", f"{stats['winrate']:.1f}%")
-            c4.metric("تعداد ترید", f"{int(stats['total_trades'])}")
+            # از موتور فرمول
+            eng_count = len(formula_cache)
+            eng_best = 0
+            if formula_cache:
+                eng_best = max((r.get("avg_return") or r.get("test", {}).get("return") or 0) for r in formula_cache)
 
-            c5, c6, c7, c8 = st.columns(4)
-            c5.metric("Profit Factor", f"{stats['profit_factor']:.2f}" if stats['profit_factor'] != float('inf') else "∞")
-            c6.metric("Sharpe Ratio", f"{stats['sharpe']:.2f}")
-            c7.metric("میانگین سود", f"${stats['avg_win']:.3f}")
-            c8.metric("میانگین ضرر", f"${stats['avg_loss']:.3f}")
+            st.markdown("""
+            <div class="engine-status-card">
+                <div class="engine-status-title">📈 خلاصه عملکرد کل سیستم</div>
+            </div>
+            """, unsafe_allow_html=True)
 
-            fig_eq = go.Figure()
-            fig_eq.add_trace(go.Scatter(x=equity_df.index, y=equity_df["equity"], fill="tozeroy",
-                                        name="Equity", line=dict(color="#00d4ff")))
-            fig_eq.add_hline(y=initial_capital, line_dash="dash", line_color="gray", annotation_text="سرمایه اولیه")
-            fig_eq.update_layout(title="منحنی سرمایه (Equity Curve)", yaxis_title="دلار",
-                                 template="plotly_dark", height=400)
-            st.plotly_chart(fig_eq, use_container_width=True)
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("تعداد کل تست‌ها", f"{total_tests}")
+            m2.metric("فرمول‌های موتور", f"{eng_count}")
+            m3.metric("میانگین بازدهی", f"{avg_ret:+.2f}%")
+            m4.metric("کل معاملات", f"{int(total_trades)}")
 
-            if not trades_df.empty:
-                st.subheader("لیست معاملات")
-                st.dataframe(trades_df, use_container_width=True)
-                csv = trades_df.to_csv(index=False).encode("utf-8-sig")
-                st.download_button("دانلود لیست معاملات (CSV)", csv, "trades.csv", "text/csv")
+            m5, m6, m7, m8 = st.columns(4)
+            m5.metric("تست‌های سودده", f"{len(profitable)}", f"{(len(profitable)/max(total_tests,1)*100):.0f}%")
+            m6.metric("تست‌های ضررده", f"{len(losing)}")
+            m7.metric("بهترین بازدهی", f"{best_ret:+.2f}%")
+            m8.metric("بدترین بازدهی", f"{worst_ret:+.2f}%")
 
-    # ----- تب ۶: تاریخچه -----
-    with tab6:
+            st.divider()
+
+            # ----- بهترین‌ها -----
+            col_l, col_r = st.columns(2)
+            with col_l:
+                st.markdown("##### 🏆 بهترین نتایج تاریخچه")
+                top_hist = sorted(history, key=lambda h: h.get("stats", {}).get("total_return_pct", -999) or -999, reverse=True)[:8]
+                if top_hist:
+                    rows = []
+                    for i, h in enumerate(top_hist, 1):
+                        s = h.get("stats", {})
+                        rows.append({
+                            "#": i,
+                            "ارز": h.get("coin"),
+                            "استراتژی": h.get("strategy"),
+                            "تایم‌فریم": h.get("timeframe"),
+                            "بازدهی %": round(s.get("total_return_pct", 0) or 0, 2),
+                            "Winrate": round(s.get("winrate", 0) or 0, 1),
+                            "ترید": s.get("total_trades", 0),
+                        })
+                    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+                else:
+                    st.caption("خالی")
+
+            with col_r:
+                st.markdown("##### 🔬 بهترین فرمول‌های موتور")
+                if formula_cache:
+                    top_eng = sorted(formula_cache, key=lambda r: r.get("robust_score", 0) or 0, reverse=True)[:8]
+                    rows = []
+                    for i, r in enumerate(top_eng, 1):
+                        t = r.get("test") or {}
+                        rows.append({
+                            "#": i,
+                            "ارز": r.get("coin"),
+                            "TF": r.get("timeframe_label") or r.get("timeframe"),
+                            "استراتژی": r.get("strategy"),
+                            "بازدهی میانگین": r.get("avg_return", t.get("return")),
+                            "ثبات": r.get("stability"),
+                            "امتیاز": r.get("robust_score"),
+                        })
+                    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+                else:
+                    st.caption("هنوز موتور اجرا نشده")
+
+            st.divider()
+
+            # ----- توزیع بر اساس ارز -----
+            st.markdown("##### 🪙 عملکرد به تفکیک ارز")
+            if history:
+                coin_stats = {}
+                for h in history:
+                    c = h.get("coin") or "?"
+                    ret = h.get("stats", {}).get("total_return_pct", 0) or 0
+                    if c not in coin_stats:
+                        coin_stats[c] = {"count": 0, "sum_ret": 0, "best": -999, "wins": 0}
+                    coin_stats[c]["count"] += 1
+                    coin_stats[c]["sum_ret"] += ret
+                    coin_stats[c]["best"] = max(coin_stats[c]["best"], ret)
+                    if ret > 0:
+                        coin_stats[c]["wins"] += 1
+                crow = []
+                for c, v in sorted(coin_stats.items(), key=lambda x: x[1]["sum_ret"]/max(x[1]["count"],1), reverse=True):
+                    crow.append({
+                        "ارز": c,
+                        "تعداد تست": v["count"],
+                        "میانگین بازدهی %": round(v["sum_ret"]/v["count"], 2),
+                        "بهترین %": round(v["best"], 2),
+                        "نرخ سودده %": round(v["wins"]/v["count"]*100, 1),
+                    })
+                st.dataframe(pd.DataFrame(crow), use_container_width=True, hide_index=True)
+
+            # ----- نمودار ساده بازدهی‌ها -----
+            if returns:
+                st.markdown("##### 📉 توزیع بازدهی تست‌ها")
+                import plotly.express as px
+                fig = px.histogram(x=returns, nbins=30, labels={"x": "بازدهی %", "y": "تعداد"},
+                                   title="توزیع بازدهی تمام تست‌ها")
+                fig.update_layout(template="plotly_dark", height=320)
+                fig.add_vline(x=0, line_dash="dash", line_color="#ff6bcb")
+                st.plotly_chart(fig, use_container_width=True)
+
+            st.markdown(f"""
+            <div class="engine-status-card">
+                <div class="engine-status-title">ℹ️ جزئیات پوشش</div>
+                <div class="engine-status-detail">
+                    <div class="tech-grid">
+                        <div class="tech-item">ارزهای تست‌شده: <b>{'، '.join(coins_tested) if coins_tested else '-'}</b></div>
+                        <div class="tech-item">تعداد ارز: <b>{len(coins_tested)}</b></div>
+                        <div class="tech-item">استراتژی‌ها: <b>{'، '.join(strategies_tested[:8]) if strategies_tested else '-'}</b></div>
+                        <div class="tech-item">بهترین موتور: <b>{eng_best:+.1f}%</b></div>
+                    </div>
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+
+    # ----- تب ۵: تاریخچه -----
+    with tab5:
         st.subheader("📜 تاریخچه تمام بک‌تست‌ها")
 
         history = load_history()
@@ -897,14 +942,13 @@ def main():
         else:
             st.write(f"تعداد کل بک‌تست‌های ذخیره شده: **{len(history)}**")
 
-            # فیلتر
             col_f1, col_f2, col_f3 = st.columns(3)
             with col_f1:
-                filter_coin = st.selectbox("فیلتر ارز", ["همه"] + list(COINS.keys()))
+                filter_coin = st.selectbox("فیلتر ارز", ["همه"] + list(COINS.keys()), key="hist_coin")
             with col_f2:
-                filter_strategy = st.selectbox("فیلتر استراتژی", ["همه", "SMA Crossover", "EMA Crossover", "RSI", "MACD", "Bollinger", "RSI + EMA"])
+                filter_strategy = st.selectbox("فیلتر استراتژی", ["همه"] + sorted(set(str(h.get("strategy")) for h in history)), key="hist_strat")
             with col_f3:
-                min_return = st.number_input("حداقل بازدهی (%)", value=-100.0)
+                min_return = st.number_input("حداقل بازدهی (%)", value=-100.0, key="hist_minret")
 
             filtered = history
             if filter_coin != "همه":
@@ -915,7 +959,7 @@ def main():
 
             st.write(f"نمایش {len(filtered)} مورد")
 
-            for i, rec in enumerate(filtered[:50]):  # حداکثر ۵۰ تای اول
+            for i, rec in enumerate(filtered[:50]):
                 s = rec.get("stats", {})
                 with st.expander(
                     f"#{i+1} | {rec.get('timestamp')} | {rec.get('coin')} | {rec.get('strategy')} | "
@@ -940,7 +984,6 @@ def main():
                         "آمار کامل": s
                     })
 
-                    # دکمه ارسال مجدد به تلگرام
                     if enable_telegram and bot_token and chat_id:
                         if st.button(f"ارسال مجدد به تلگرام", key=f"tg_{rec.get('id', i)}"):
                             msg = format_telegram_message(rec)
@@ -949,7 +992,6 @@ def main():
                             else:
                                 st.error("خطا در ارسال")
 
-            # دانلود کل تاریخچه
             st.divider()
             history_json = json.dumps(history, ensure_ascii=False, indent=2, default=str)
             st.download_button(
@@ -964,8 +1006,9 @@ def main():
                 st.success("تاریخچه پاک شد. صفحه را رفرش کنید.")
                 st.rerun()
 
+    # ----- تب ۶: موتور فرمول‌یاب -----
     # ----- تب ۷: موتور فرمول‌یاب -----
-    with tab7:
+    with tab6:
         st.subheader("🤖 موتور پیدا کردن بهترین فرمول (نسخه ۳)")
         st.markdown("""
         این موتور روی **چند تایم‌فریم** و **چند بازه زمانی** جستجو می‌کند،  

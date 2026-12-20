@@ -28,7 +28,38 @@ except ImportError:
 
 # ==================== ثابت‌ها ====================
 HISTORY_FILE = "backtest_history.json"
+
 RESULTS_FILE = "formula_results.json"
+TESTED_FILE = "tested_formulas.json"
+
+
+def _load_tested():
+    if os.path.exists(TESTED_FILE):
+        try:
+            with open(TESTED_FILE, "r", encoding="utf-8") as f:
+                return set(json.load(f))
+        except Exception:
+            return set()
+    return set()
+
+
+def _save_tested(tested_set):
+    try:
+        with open(TESTED_FILE, "w", encoding="utf-8") as f:
+            json.dump(sorted(list(tested_set)), f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def _formula_key(coin, timeframe_key, strategy, params_full):
+    """کلید یکتا برای جلوگیری از تست تکراری"""
+    p = params_full or {}
+    # فقط پارامترهای اصلی (بدون نویز)
+    parts = [str(coin), str(timeframe_key), str(strategy)]
+    for k in sorted(p.keys()):
+        parts.append(f"{k}={p[k]}")
+    return "|".join(parts)
+
 
 COINS = ["BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "DOGE", "TRX", "LINK", "AVAX"]
 
@@ -619,6 +650,14 @@ def optimize_coin_tf(coin: str, timeframe_key: str = "1d", days: int = 400,
             if not best_params_full:
                 continue
 
+            # جلوگیری از تست تکراری همان فرمول
+            tested = _load_tested()
+            fkey = _formula_key(coin, timeframe_key, strat, best_params_full)
+            if fkey in tested:
+                if progress_callback:
+                    progress_callback(coin, f"{timeframe_key}:{strat}:skipped")
+                continue
+
             # ارزیابی چندپنجره‌ای روی کل داده
             mw = multi_window_score(df, strat, best_params_full, capital=capital, n_windows=3)
             if not mw or not mw.get("final_test"):
@@ -645,6 +684,11 @@ def optimize_coin_tf(coin: str, timeframe_key: str = "1d", days: int = 400,
                 "robust_score": mw["robust_score"],
             }
             results.append(item)
+
+            # علامت‌گذاری فرمول به عنوان تست‌شده
+            tested = _load_tested()
+            tested.add(_formula_key(coin, timeframe_key, strat, best_params_full))
+            _save_tested(tested)
 
             # ذخیره در تاریخچه
             record = {

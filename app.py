@@ -1087,80 +1087,67 @@ def main():
                     """, unsafe_allow_html=True)
 
                     progress = st.progress(0)
-                    status_box = st.empty()
-                    detail_box = st.empty()
-                    eta_box = st.empty()
+                    status_line = st.empty()
+                    eta_line = st.empty()
 
                     done = [0]
                     start_ts = [_time.time()]
-                    current_info = ["در حال آماده‌سازی..."]
+                    last_ui = [0.0]
 
                     def cb(coin, info):
                         done[0] += 1
                         pct = min(done[0] / max(total_jobs, 1), 1.0)
+                        now = _time.time()
+                        # فقط هر 0.7 ثانیه UI را آپدیت کن تا خطای DOM ندهد
+                        if now - last_ui[0] < 0.7 and done[0] < total_jobs:
+                            return
+                        last_ui[0] = now
+
                         progress.progress(pct)
 
-                        # پارس اطلاعات
                         info_str = str(info)
                         parts = info_str.split(":")
                         tf_part = parts[0] if parts else info_str
                         strat_part = parts[1] if len(parts) > 1 else info_str
-
                         tf_fa = tf_labels.get(tf_part, tf_part)
-                        current_info[0] = f"{coin} | {tf_fa} | {strat_part}"
 
-                        elapsed = _time.time() - start_ts[0]
+                        elapsed = now - start_ts[0]
                         if done[0] > 2:
                             avg_per = elapsed / done[0]
                             remaining = int(avg_per * (total_jobs - done[0]))
-                            eta_txt = f"{remaining // 60} دقیقه و {remaining % 60} ثانیه"
+                            eta_txt = f"{remaining // 60}m {remaining % 60}s"
                         else:
-                            eta_txt = "در حال محاسبه..."
+                            eta_txt = "..."
 
-                        status_box.markdown(f"""
-                        <div class="engine-status-card">
-                            <div class="engine-status-title">⚙️ در حال بررسی<span class="spinner-dot"></span></div>
-                            <div class="engine-status-detail">
-                                <div class="tech-grid">
-                                    <div class="tech-item">وضعیت فعلی: <b>{current_info[0]}</b></div>
-                                    <div class="tech-item">پیشرفت: <b>{done[0]} / {total_jobs}</b> ({pct*100:.1f}%)</div>
-                                    <div class="tech-item">زمان سپری‌شده: <b>{int(elapsed)//60}:{int(elapsed)%60:02d}</b></div>
-                                    <div class="tech-item">سرعت: <b>{done[0]/max(elapsed,0.1):.2f} job/s</b></div>
-                                </div>
-                                <span class="engine-eta">⏳ باقی‌مانده تقریبی: {eta_txt}</span>
-                                <span class="engine-badge">Live</span>
-                            </div>
-                        </div>
-                        """, unsafe_allow_html=True)
-
-                    with st.spinner(""):
-                        output = run_full_search(
-                            coins=eng_coins,
-                            days=max(eng_periods),
-                            periods=eng_periods,
-                            timeframes=eng_timeframes,
-                            n_trials=eng_trials,
-                            capital=eng_capital,
-                            progress_callback=cb
+                        status_line.info(
+                            f"⚙️ در حال بررسی: **{coin}** | {tf_fa} | `{strat_part}`  —  "
+                            f"{done[0]}/{total_jobs} ({pct*100:.0f}%)"
                         )
+                        eta_line.caption(
+                            f"⏱ سپری‌شده: {int(elapsed)//60}:{int(elapsed)%60:02d} | "
+                            f"باقی‌مانده تقریبی: {eta_txt} | "
+                            f"سرعت: {done[0]/max(elapsed,0.1):.2f} job/s"
+                        )
+
+                    output = run_full_search(
+                        coins=eng_coins,
+                        days=max(eng_periods),
+                        periods=eng_periods,
+                        timeframes=eng_timeframes,
+                        n_trials=eng_trials,
+                        capital=eng_capital,
+                        progress_callback=cb
+                    )
 
                     progress.progress(1.0)
                     elapsed_total = int(_time.time() - start_ts[0])
-                    status_box.markdown(f"""
-                    <div class="engine-status-card">
-                        <div class="engine-status-title">✅ جستجو با موفقیت تمام شد</div>
-                        <div class="engine-status-detail">
-                            <div class="tech-grid">
-                                <div class="tech-item">فرمول‌های پیدا شده: <b>{len(output.get('results', []))}</b></div>
-                                <div class="tech-item">زمان کل: <b>{elapsed_total // 60} دقیقه و {elapsed_total % 60} ثانیه</b></div>
-                                <div class="tech-item">Jobs انجام‌شده: <b>{total_jobs}</b></div>
-                                <div class="tech-item">میانگین هر Job: <b>{elapsed_total/max(total_jobs,1):.1f}s</b></div>
-                            </div>
-                            <span class="engine-badge">Done</span>
-                            <span class="engine-badge">Ready</span>
-                        </div>
-                    </div>
-                    """, unsafe_allow_html=True)
+                    status_line.success(
+                        f"✅ تمام شد — {len(output.get('results', []))} فرمول | "
+                        f"زمان کل: {elapsed_total // 60}m {elapsed_total % 60}s"
+                    )
+                    eta_line.caption(
+                        f"Jobs: {total_jobs} | میانگین هر Job: {elapsed_total/max(total_jobs,1):.1f}s"
+                    )
 
                     st.session_state["formula_results"] = output
 

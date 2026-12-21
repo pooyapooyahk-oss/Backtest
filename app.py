@@ -346,8 +346,33 @@ def add_indicators(df: pd.DataFrame, params: dict):
     return df
 
 
+def _disable_browser_translate():
+    """
+    ترجمه‌ی خودکار مرورگر (Chrome/Google Translate) DOM را تغییر می‌دهد و باعث خطای
+    «NotFoundError: removeChild» در Streamlit می‌شود. صفحه را «بدون ترجمه» و فارسی علامت می‌زنیم.
+    """
+    try:
+        import streamlit.components.v1 as components
+        components.html("""<script>
+        try {
+          const d = window.parent.document;
+          d.documentElement.setAttribute('translate', 'no');
+          d.documentElement.classList.add('notranslate');
+          d.documentElement.setAttribute('lang', 'fa');
+          if (!d.querySelector('meta[name="google"]')) {
+            const m = d.createElement('meta');
+            m.name = 'google'; m.content = 'notranslate';
+            d.head.appendChild(m);
+          }
+        } catch (e) {}
+        </script>""", height=0)
+    except Exception:
+        pass
+
+
 # ==================== رابط کاربری اصلی ====================
 def main():
+    _disable_browser_translate()
     st.markdown('<p class="main-header">📈 بک‌تستر حرفه‌ای ارز دیجیتال</p>', unsafe_allow_html=True)
     st.caption("منبع داده: نوبیتکس | سرمایه اولیه پیش‌فرض: ۲۰ دلار | تاریخچه + تلگرام")
 

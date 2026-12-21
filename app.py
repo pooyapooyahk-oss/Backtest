@@ -1,9 +1,7 @@
 """
 Crypto Backtester Pro - نسخه کامل برای کاربران ایرانی
-منبع داده: نوبیتکس (Nobitex) + fallback
-سرمایه اولیه پیش‌فرض: ۲۰ دلار
-۱۰ ارز دیجیتال محبوب
-+ تاریخچه بک‌تست + ارسال به تلگرام
+منبع داده: نوبیتکس (Nobitex) + fallback به Yahoo
+موتور بک‌تست مشترک: engine.py  |  فرمول‌یاب Walk-Forward: formula_engine.py
 """
 
 import streamlit as st
@@ -11,13 +9,12 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
-import requests
-from datetime import datetime, timedelta
-import time
+from datetime import datetime
 import json
-import os
-import warnings
-warnings.filterwarnings("ignore")
+
+import engine
+import storage
+from market_data import fetch_ohlc
 
 # ==================== تنظیمات صفحه ====================
 st.set_page_config(
@@ -261,362 +258,92 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# ==================== ثابت‌ها ====================
-HISTORY_FILE = "backtest_history.json"
+import inspect
 
+
+def _stretch(fn) -> dict:
+    """عرض کامل: نسخه‌های جدید Streamlit width="stretch" و نسخه‌های قدیمی use_container_width می‌خواهند."""
+    try:
+        p = inspect.signature(fn).parameters.get("width")
+        if p is not None and p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL):
+            return {"width": "stretch"}
+    except (TypeError, ValueError):
+        pass
+    return {"use_container_width": True}
+
+
+# ==================== ثابت‌ها ====================
 COINS = {
     "BTC": "BTCUSDT", "ETH": "ETHUSDT", "BNB": "BNBUSDT",
     "SOL": "SOLUSDT", "XRP": "XRPUSDT", "ADA": "ADAUSDT",
     "DOGE": "DOGEUSDT", "TRX": "TRXUSDT", "LINK": "LINKUSDT", "AVAX": "AVAXUSDT"
 }
 
-NOBITEX_SYMBOLS = COINS.copy()
-
 RESOLUTIONS = {
     "۱ دقیقه": "1", "۵ دقیقه": "5", "۱۵ دقیقه": "15", "۳۰ دقیقه": "30",
     "۱ ساعته": "60", "۴ ساعته": "240", "روزانه": "D", "هفتگی": "W"
 }
 
-# ==================== تاریخچه بک‌تست ====================
-def load_history():
-    if os.path.exists(HISTORY_FILE):
-        try:
-            with open(HISTORY_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except:
-            return []
-    return []
+# ==================== تاریخچه و تلگرام (در storage.py) ====================
+load_history = storage.load_history
+save_history = storage.save_history
+add_to_history = storage.add_to_history
+send_telegram = storage.send_telegram
+format_telegram_message = storage.format_telegram_message
 
 
-def save_history(history):
-    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-        json.dump(history, f, ensure_ascii=False, indent=2, default=str)
-
-
-def add_to_history(record: dict):
-    history = load_history()
-    history.insert(0, record)  # جدیدترین اول
-    # فقط ۲۰۰ تای آخر نگه دار
-    history = history[:200]
-    save_history(history)
-    return history
-
-
-# ==================== ارسال به تلگرام ====================
-def send_telegram(bot_token: str, chat_id: str, message: str) -> bool:
-    """ارسال پیام به ربات تلگرام"""
-    if not bot_token or not chat_id:
-        return False
-    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-    payload = {
-        "chat_id": chat_id,
-        "text": message,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": True
-    }
-    try:
-        resp = requests.post(url, json=payload, timeout=10)
-        return resp.status_code == 200
-    except Exception as e:
-        st.warning(f"خطا در ارسال تلگرام: {e}")
-        return False
-
-
-def format_telegram_message(record: dict) -> str:
-    """ساخت پیام زیبا برای تلگرام"""
-    s = record.get("stats", {})
-    pf = s.get("profit_factor", 0)
-    pf_str = f"{pf:.2f}" if pf != float("inf") else "∞"
-
-    msg = f"""
-🚀 <b>نتیجه بک‌تست جدید</b>
-
-📅 <b>تاریخ:</b> {record.get('timestamp', '-')}
-🪙 <b>ارز:</b> {record.get('coin', '-')}
-⏱ <b>تایم‌فریم:</b> {record.get('timeframe', '-')}
-📊 <b>استراتژی:</b> {record.get('strategy', '-')}
-📆 <b>بازه:</b> {record.get('days', '-')} روز
-
-💰 <b>سرمایه اولیه:</b> ${s.get('initial_capital', 0):.2f}
-💵 <b>سرمایه نهایی:</b> ${s.get('final_capital', 0):.2f}
-📈 <b>بازدهی:</b> <b>{s.get('total_return_pct', 0):+.2f}%</b>
-📉 <b>حداکثر افت:</b> {s.get('max_drawdown_pct', 0):.2f}%
-🎯 <b>نرخ برد:</b> {s.get('winrate', 0):.1f}%
-🔢 <b>تعداد ترید:</b> {int(s.get('total_trades', 0))}
-⚖️ <b>Profit Factor:</b> {pf_str}
-📐 <b>Sharpe:</b> {s.get('sharpe', 0):.2f}
-
-⚙️ <b>تنظیمات:</b>
-• SMA: {record.get('params', {}).get('sma_fast', '-')} / {record.get('params', {}).get('sma_slow', '-')}
-• EMA: {record.get('params', {}).get('ema_fast', '-')} / {record.get('params', {}).get('ema_slow', '-')}
-• RSI: {record.get('params', {}).get('rsi_period', '-')} (OS:{record.get('params', {}).get('rsi_oversold', '-')} OB:{record.get('params', {}).get('rsi_overbought', '-')})
-• کارمزد: {record.get('fee_pct', 0):.2f}%
-• سایز پوزیشن: {record.get('position_size', 100)}%
-• استاپ‌لاس: {record.get('stop_loss', 'غیرفعال')}
-• تیک‌پرافیت: {record.get('take_profit', 'غیرفعال')}
-"""
-    return msg.strip()
-
-
-# ==================== توابع دریافت داده ====================
+# ==================== دریافت داده ====================
 @st.cache_data(ttl=300, show_spinner=False)
-def fetch_nobitex_ohlc(symbol: str, resolution: str, days: int = 365):
-    base_url = "https://apiv2.nobitex.ir/market/udf/history"
-    end_ts = int(time.time())
-    start_ts = end_ts - (days * 86400)
-    all_data = {"t": [], "o": [], "h": [], "l": [], "c": [], "v": []}
-    current_to = end_ts
-    max_pages = 20
-
-    for _ in range(max_pages):
-        params = {"symbol": symbol, "resolution": resolution, "from": start_ts, "to": current_to}
-        try:
-            headers = {"User-Agent": "CryptoBacktester/2.0"}
-            resp = requests.get(base_url, params=params, headers=headers, timeout=15)
-            if resp.status_code != 200:
-                break
-            data = resp.json()
-            if data.get("s") != "ok" or not data.get("t"):
-                break
-            for key in ["t", "o", "h", "l", "c", "v"]:
-                if key in data:
-                    all_data[key] = data[key] + all_data[key]
-            if len(data.get("t", [])) < 500:
-                break
-            current_to = min(data["t"]) - 1
-            if current_to <= start_ts:
-                break
-            time.sleep(0.3)
-        except Exception:
-            break
-
-    if not all_data["t"]:
-        return None
-
-    df = pd.DataFrame({
-        "timestamp": all_data["t"],
-        "open": [float(x) for x in all_data["o"]],
-        "high": [float(x) for x in all_data["h"]],
-        "low": [float(x) for x in all_data["l"]],
-        "close": [float(x) for x in all_data["c"]],
-        "volume": [float(x) for x in all_data.get("v", [0]*len(all_data["t"]))]
-    })
-    df["datetime"] = pd.to_datetime(df["timestamp"], unit="s")
-    df = df.drop_duplicates(subset=["timestamp"]).sort_values("datetime").reset_index(drop=True)
-    df = df.set_index("datetime")
-    return df[["open", "high", "low", "close", "volume"]]
-
-
-@st.cache_data(ttl=600, show_spinner=False)
-def fetch_fallback_data(symbol: str, days: int = 365):
-    try:
-        import yfinance as yf
-        ticker = yf.Ticker(symbol.replace("USDT", "-USD"))
-        df = ticker.history(period=f"{days}d", interval="1d")
-        if df.empty:
-            return None
-        df = df.rename(columns={"Open": "open", "High": "high", "Low": "low", "Close": "close", "Volume": "volume"})
-        return df[["open", "high", "low", "close", "volume"]]
-    except:
-        return None
+def _cached_fetch(coin: str, resolution: str, days: int, source: str):
+    return fetch_ohlc(coin, resolution, days, source)
 
 
 def get_data(coin: str, resolution: str, days: int, source: str = "nobitex"):
-    symbol = NOBITEX_SYMBOLS.get(coin, coin + "USDT")
-    if source == "nobitex":
-        df = fetch_nobitex_ohlc(symbol, resolution, days)
-        if df is not None and len(df) > 10:
-            return df, "نوبیتکس"
-    df = fetch_fallback_data(symbol, days)
-    if df is not None:
-        return df, "Fallback (Yahoo)"
-    return None, None
+    df, src = _cached_fetch(coin, resolution, days, source)
+    if df is None:
+        return None, None
+    names = {"nobitex": "نوبیتکس", "yahoo": "Yahoo Finance"}
+    label = names.get(src, src)
+    if source == "nobitex" and src != "nobitex":
+        label += " (fallback)"
+    return df, label
 
 
-# ==================== اندیکاتورها ====================
+# ==================== اندیکاتورها (فقط برای نمودار) ====================
 def add_indicators(df: pd.DataFrame, params: dict):
+    """اندیکاتورهای نمایشی برای تب نمودار. بک‌تست از engine.compute_indicators استفاده می‌کند."""
     df = df.copy()
     if params.get("sma_fast"):
-        df["SMA_Fast"] = df["close"].rolling(params["sma_fast"]).mean()
+        df["SMA_Fast"] = df["close"].rolling(int(params["sma_fast"])).mean()
     if params.get("sma_slow"):
-        df["SMA_Slow"] = df["close"].rolling(params["sma_slow"]).mean()
+        df["SMA_Slow"] = df["close"].rolling(int(params["sma_slow"])).mean()
     if params.get("ema_fast"):
-        df["EMA_Fast"] = df["close"].ewm(span=params["ema_fast"], adjust=False).mean()
+        df["EMA_Fast"] = df["close"].ewm(span=int(params["ema_fast"]), adjust=False).mean()
     if params.get("ema_slow"):
-        df["EMA_Slow"] = df["close"].ewm(span=params["ema_slow"], adjust=False).mean()
-
+        df["EMA_Slow"] = df["close"].ewm(span=int(params["ema_slow"]), adjust=False).mean()
     if params.get("rsi_period"):
-        delta = df["close"].diff()
-        gain = delta.where(delta > 0, 0).rolling(params["rsi_period"]).mean()
-        loss = (-delta.where(delta < 0, 0)).rolling(params["rsi_period"]).mean()
-        rs = gain / loss
-        df["RSI"] = 100 - (100 / (1 + rs))
-
+        df["RSI"] = engine.rsi_wilder(df["close"], int(params["rsi_period"]))
     if params.get("macd_fast") and params.get("macd_slow"):
-        ema_f = df["close"].ewm(span=params["macd_fast"], adjust=False).mean()
-        ema_s = df["close"].ewm(span=params["macd_slow"], adjust=False).mean()
-        df["MACD"] = ema_f - ema_s
-        df["MACD_Signal"] = df["MACD"].ewm(span=params.get("macd_signal", 9), adjust=False).mean()
+        ef = df["close"].ewm(span=int(params["macd_fast"]), adjust=False).mean()
+        es = df["close"].ewm(span=int(params["macd_slow"]), adjust=False).mean()
+        df["MACD"] = ef - es
+        df["MACD_Signal"] = df["MACD"].ewm(span=int(params.get("macd_signal", 9)), adjust=False).mean()
         df["MACD_Hist"] = df["MACD"] - df["MACD_Signal"]
-
     if params.get("bb_period"):
-        mid = df["close"].rolling(params["bb_period"]).mean()
-        std = df["close"].rolling(params["bb_period"]).std()
-        df["BB_Mid"] = mid
-        df["BB_Upper"] = mid + params.get("bb_std", 2) * std
-        df["BB_Lower"] = mid - params.get("bb_std", 2) * std
-
+        mid = df["close"].rolling(int(params["bb_period"])).mean()
+        sd = df["close"].rolling(int(params["bb_period"])).std()
+        k = float(params.get("bb_std", 2))
+        df["BB_Mid"], df["BB_Upper"], df["BB_Lower"] = mid, mid + k * sd, mid - k * sd
     if params.get("atr_period"):
-        high_low = df["high"] - df["low"]
-        high_close = (df["high"] - df["close"].shift()).abs()
-        low_close = (df["low"] - df["close"].shift()).abs()
-        tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
-        df["ATR"] = tr.rolling(params["atr_period"]).mean()
-
+        df["ATR"] = engine.atr(df, int(params["atr_period"]))
     if params.get("stoch_k"):
-        low_min = df["low"].rolling(params["stoch_k"]).min()
-        high_max = df["high"].rolling(params["stoch_k"]).max()
-        df["Stoch_K"] = 100 * (df["close"] - low_min) / (high_max - low_min)
-        df["Stoch_D"] = df["Stoch_K"].rolling(params.get("stoch_d", 3)).mean()
-
+        lo = df["low"].rolling(int(params["stoch_k"])).min()
+        hi = df["high"].rolling(int(params["stoch_k"])).max()
+        df["Stoch_K"] = 100 * (df["close"] - lo) / (hi - lo)
+        df["Stoch_D"] = df["Stoch_K"].rolling(int(params.get("stoch_d", 3))).mean()
     if params.get("vol_ma"):
-        df["Vol_MA"] = df["volume"].rolling(params["vol_ma"]).mean()
+        df["Vol_MA"] = df["volume"].rolling(int(params["vol_ma"])).mean()
     return df
-
-
-# ==================== موتور بک‌تست ====================
-def run_backtest(df: pd.DataFrame, strategy: str, params: dict,
-                 initial_capital: float = 20.0, fee: float = 0.002,
-                 position_size_pct: float = 100.0, stop_loss: float = None,
-                 take_profit: float = None):
-    capital = initial_capital
-    position = 0.0
-    entry_price = 0.0
-    trades = []
-    equity = []
-    df = df.dropna().copy()
-
-    for i in range(1, len(df)):
-        row = df.iloc[i]
-        prev = df.iloc[i-1]
-        price = row["close"]
-        date = df.index[i]
-        signal = 0
-
-        if strategy == "SMA Crossover":
-            if prev["SMA_Fast"] <= prev["SMA_Slow"] and row["SMA_Fast"] > row["SMA_Slow"]:
-                signal = 1
-            elif prev["SMA_Fast"] >= prev["SMA_Slow"] and row["SMA_Fast"] < row["SMA_Slow"]:
-                signal = -1
-        elif strategy == "EMA Crossover":
-            if prev["EMA_Fast"] <= prev["EMA_Slow"] and row["EMA_Fast"] > row["EMA_Slow"]:
-                signal = 1
-            elif prev["EMA_Fast"] >= prev["EMA_Slow"] and row["EMA_Fast"] < row["EMA_Slow"]:
-                signal = -1
-        elif strategy == "RSI":
-            rsi_low = params.get("rsi_oversold", 30)
-            rsi_high = params.get("rsi_overbought", 70)
-            if prev["RSI"] < rsi_low and row["RSI"] >= rsi_low:
-                signal = 1
-            elif prev["RSI"] > rsi_high and row["RSI"] <= rsi_high:
-                signal = -1
-        elif strategy == "MACD":
-            if prev["MACD"] <= prev["MACD_Signal"] and row["MACD"] > row["MACD_Signal"]:
-                signal = 1
-            elif prev["MACD"] >= prev["MACD_Signal"] and row["MACD"] < row["MACD_Signal"]:
-                signal = -1
-        elif strategy == "Bollinger":
-            if prev["close"] > prev["BB_Lower"] and row["close"] <= row["BB_Lower"]:
-                signal = 1
-            elif prev["close"] < prev["BB_Upper"] and row["close"] >= row["BB_Upper"]:
-                signal = -1
-        elif strategy == "RSI + EMA":
-            if row["EMA_Fast"] > row["EMA_Slow"] and prev["RSI"] < params.get("rsi_oversold", 35) and row["RSI"] >= params.get("rsi_oversold", 35):
-                signal = 1
-            elif row["EMA_Fast"] < row["EMA_Slow"] and prev["RSI"] > params.get("rsi_overbought", 65) and row["RSI"] <= params.get("rsi_overbought", 65):
-                signal = -1
-
-        if params.get("use_vol_filter") and "Vol_MA" in row:
-            if row["volume"] < row["Vol_MA"] * params.get("vol_mult", 1.0):
-                signal = 0
-
-        if position > 0:
-            pnl_pct = (price - entry_price) / entry_price
-            if stop_loss and pnl_pct <= -stop_loss / 100:
-                signal = -1
-            if take_profit and pnl_pct >= take_profit / 100:
-                signal = -1
-
-        if signal == 1 and position == 0:
-            size = capital * (position_size_pct / 100)
-            cost = size * (1 + fee)
-            if cost <= capital:
-                position = size / price
-                capital -= cost
-                entry_price = price
-                trades.append({"date": str(date), "type": "BUY", "price": price, "size": position, "capital": capital, "pnl": 0})
-
-        elif signal == -1 and position > 0:
-            proceeds = position * price * (1 - fee)
-            pnl = proceeds - (position * entry_price)
-            capital += proceeds
-            trades.append({"date": str(date), "type": "SELL", "price": price, "size": position, "capital": capital, "pnl": pnl})
-            position = 0
-            entry_price = 0
-
-        current_equity = capital + (position * price if position > 0 else 0)
-        equity.append({"date": date, "equity": current_equity})
-
-    if position > 0:
-        price = df.iloc[-1]["close"]
-        proceeds = position * price * (1 - fee)
-        pnl = proceeds - (position * entry_price)
-        capital += proceeds
-        trades.append({"date": str(df.index[-1]), "type": "SELL (EOD)", "price": price, "size": position, "capital": capital, "pnl": pnl})
-        equity.append({"date": df.index[-1], "equity": capital})
-
-    equity_df = pd.DataFrame(equity).set_index("date")
-    trades_df = pd.DataFrame(trades)
-    stats = calculate_stats(equity_df, trades_df, initial_capital)
-    return equity_df, trades_df, stats
-
-
-def calculate_stats(equity_df, trades_df, initial_capital):
-    if equity_df.empty:
-        return {}
-    final = equity_df["equity"].iloc[-1]
-    total_return = (final - initial_capital) / initial_capital * 100
-    peak = equity_df["equity"].cummax()
-    dd = (equity_df["equity"] - peak) / peak * 100
-    max_dd = dd.min()
-
-    if not trades_df.empty and "pnl" in trades_df.columns:
-        sells = trades_df[trades_df["type"].str.contains("SELL")]
-        wins = sells[sells["pnl"] > 0]
-        losses = sells[sells["pnl"] <= 0]
-        winrate = len(wins) / len(sells) * 100 if len(sells) > 0 else 0
-        avg_win = wins["pnl"].mean() if len(wins) > 0 else 0
-        avg_loss = losses["pnl"].mean() if len(losses) > 0 else 0
-        profit_factor = abs(wins["pnl"].sum() / losses["pnl"].sum()) if len(losses) > 0 and losses["pnl"].sum() != 0 else float("inf")
-        total_trades = len(sells)
-    else:
-        winrate = avg_win = avg_loss = profit_factor = total_trades = 0
-
-    returns = equity_df["equity"].pct_change().dropna()
-    sharpe = (returns.mean() / returns.std() * np.sqrt(365)) if returns.std() > 0 else 0
-
-    return {
-        "initial_capital": initial_capital,
-        "final_capital": round(final, 4),
-        "total_return_pct": round(total_return, 2),
-        "max_drawdown_pct": round(max_dd, 2),
-        "winrate": round(winrate, 1),
-        "total_trades": int(total_trades),
-        "avg_win": round(avg_win, 4),
-        "avg_loss": round(avg_loss, 4),
-        "profit_factor": profit_factor if profit_factor == float("inf") else round(profit_factor, 2),
-        "sharpe": round(sharpe, 2)
-    }
 
 
 # ==================== رابط کاربری اصلی ====================
@@ -637,7 +364,8 @@ def main():
         st.subheader("💰 مدیریت سرمایه")
         initial_capital = st.number_input("سرمایه اولیه (دلار)", min_value=1.0, value=20.0, step=1.0)
         position_size = st.slider("درصد سرمایه در هر ترید", 10, 100, 100)
-        fee = st.number_input("کارمزد (درصد)", min_value=0.0, value=0.25, step=0.05) / 100
+        fee = st.number_input("کارمزد هر طرف معامله (درصد)", min_value=0.0, value=0.25, step=0.05,
+                              help="کارمزد هم موقع خرید و هم موقع فروش کم می‌شود") / 100
 
         st.divider()
         st.subheader("🛡️ مدیریت ریسک")
@@ -662,10 +390,12 @@ def main():
                     st.error("خطا در ارسال. توکن و چت‌آیدی را چک کن.")
 
     # ---------- تب‌ها ----------
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+    tab1, tab2, tab3, tab_run, tab_res, tab4, tab5, tab6 = st.tabs([
         "📥 داده و نمودار",
         "📊 اندیکاتورها",
         "🧠 استراتژی و فیلتر",
+        "🚀 اجرای بک‌تست",
+        "📈 نتایج",
         "📊 داشبورد کلی",
         "📜 تاریخچه",
         "🤖 موتور فرمول‌یاب"
@@ -689,10 +419,10 @@ def main():
         )])
         fig.update_layout(title=f"{coin} - {resolution_label}", yaxis_title="قیمت (USDT)",
                           xaxis_rangeslider_visible=False, height=500, template="plotly_dark")
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, **_stretch(st.plotly_chart))
 
         with st.expander("مشاهده جدول داده"):
-            st.dataframe(df.tail(100), use_container_width=True)
+            st.dataframe(df.tail(100), **_stretch(st.dataframe))
 
     # ----- تب ۲: اندیکاتورها -----
     with tab2:
@@ -765,14 +495,12 @@ def main():
             colors = ["green" if v >= 0 else "red" for v in df_ind["MACD_Hist"]]
             fig2.add_trace(go.Bar(x=df_ind.index, y=df_ind["MACD_Hist"], name="Hist", marker_color=colors), row=3, col=1)
         fig2.update_layout(height=800, template="plotly_dark", xaxis_rangeslider_visible=False)
-        st.plotly_chart(fig2, use_container_width=True)
+        st.plotly_chart(fig2, **_stretch(st.plotly_chart))
 
     # ----- تب ۳: استراتژی -----
     with tab3:
         st.subheader("انتخاب استراتژی و فیلترها")
-        strategy = st.selectbox("استراتژی", [
-            "SMA Crossover", "EMA Crossover", "RSI", "MACD", "Bollinger", "RSI + EMA"
-        ])
+        strategy = st.selectbox("استراتژی", list(engine.LABEL_TO_KEY.keys()))
         st.info("""
         **توضیح استراتژی‌ها:**
         - **SMA/EMA Crossover**: تقاطع میانگین سریع و کند
@@ -780,7 +508,103 @@ def main():
         - **MACD**: تقاطع خط MACD و سیگنال
         - **Bollinger**: لمس باند پایین = خرید، باند بالا = فروش
         - **RSI + EMA**: ترکیب روند (EMA) + مومنتوم (RSI)
+        - **EMA + ATR**: تقاطع EMA وقتی نوسان کافی است
+        - **EMA + Volume**: تقاطع EMA وقتی حجم کافی است
+
+        **قواعد اجرا:** سیگنال با کلوز کندل شناسایی می‌شود و معامله روی **open کندل بعد** انجام می‌شود.
+        کارمزد در خرید و فروش هر دو اعمال می‌شود. استاپ‌لاس و تیک‌پرافیت با high/low کندل بررسی می‌شوند
+        و اگر هر دو در یک کندل لمس شوند، استاپ اول فرض می‌شود.
+        فیلتر حجم (تب اندیکاتورها) فقط ورود را مسدود می‌کند، خروج هیچ‌وقت مسدود نمی‌شود.
         """)
+
+    # ----- تب: اجرای بک‌تست -----
+    with tab_run:
+        st.subheader("اجرای بک‌تست")
+        st.caption(f"کارمزد هر طرف: {fee*100:.2f}% | سایز پوزیشن: {position_size}% | "
+                   f"استاپ‌لاس: {stop_loss if stop_loss else 'غیرفعال'} | تیک‌پرافیت: {take_profit if take_profit else 'غیرفعال'}")
+
+        if st.button("🚀 شروع بک‌تست", type="primary", **_stretch(st.button)):
+            key = engine.LABEL_TO_KEY[strategy]
+            vol_filter = (int(vol_ma), float(vol_mult)) if use_vol_filter else None
+            with st.spinner("در حال اجرای بک‌تست..."):
+                res = engine.run_backtest(
+                    df, key, ind_params, capital=initial_capital, fee=fee,
+                    size_pct=position_size, sl=stop_loss, tp=take_profit, vol_filter=vol_filter)
+
+            if res is None:
+                st.error("داده برای این پارامترها کافی نیست. بازه را بلندتر یا دوره‌ی اندیکاتورها را کوتاه‌تر کن.")
+            else:
+                stats = res["stats"]
+                st.session_state["bt_result"] = res
+                st.session_state["bt_initial"] = initial_capital
+                record = {
+                    "id": datetime.now().strftime("%Y%m%d_%H%M%S"),
+                    "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "coin": coin, "timeframe": resolution_label, "days": days,
+                    "strategy": strategy, "source": src_name,
+                    "fee_pct": fee * 100, "position_size": position_size,
+                    "stop_loss": f"{stop_loss}%" if stop_loss else "غیرفعال",
+                    "take_profit": f"{take_profit}%" if take_profit else "غیرفعال",
+                    "params": engine.normalize_params(key, ind_params),
+                    "stats": stats,
+                    "trades_count": int(stats["total_trades"]),
+                }
+                add_to_history(record)
+                st.session_state["last_record"] = record
+
+                if enable_telegram and bot_token and chat_id:
+                    if send_telegram(bot_token, chat_id, format_telegram_message(record)):
+                        st.success("✅ نتیجه در تاریخچه ذخیره و به تلگرام ارسال شد. نتیجه را در تب «نتایج» ببین.")
+                    else:
+                        st.warning("تاریخچه ذخیره شد ولی ارسال تلگرام ناموفق بود (توکن و چت‌آیدی را چک کن).")
+                else:
+                    st.success("✅ بک‌تست انجام و ذخیره شد. نتیجه را در تب «نتایج» ببین.")
+
+    # ----- تب: نتایج -----
+    with tab_res:
+        st.subheader("نتایج بک‌تست")
+        res = st.session_state.get("bt_result")
+        if res is None:
+            st.warning("هنوز بک‌تستی اجرا نشده. به تب «اجرای بک‌تست» برو.")
+        else:
+            stats = res["stats"]
+            equity = res["equity"]
+            trades_df = res["trades"]
+            cap0 = stats["initial_capital"]
+            pf = stats["profit_factor"]
+
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("سرمایه نهایی", f"${stats['final_capital']:.2f}", f"{stats['total_return_pct']:+.2f}%")
+            c2.metric("خرید و نگهداری", f"{stats['buy_hold_return_pct']:+.2f}%",
+                      f"{stats['total_return_pct'] - stats['buy_hold_return_pct']:+.2f}% نسبت به استراتژی",
+                      delta_color="off")
+            c3.metric("حداکثر افت سرمایه", f"{stats['max_drawdown_pct']:.2f}%")
+            c4.metric("تعداد ترید", f"{int(stats['total_trades'])}")
+
+            c5, c6, c7, c8 = st.columns(4)
+            c5.metric("نرخ برد", f"{stats['winrate']:.1f}%")
+            c6.metric("Profit Factor", "∞" if pf >= 999 else f"{pf:.2f}")
+            c7.metric("Sharpe", f"{stats['sharpe']:.2f}")
+            c8.metric("زمان در بازار", f"{stats['exposure_pct']:.0f}%")
+
+            close = res["df"]["close"].iloc[res["start"]:res["end"]]
+            bh_curve = cap0 * close / close.iloc[0]
+            fig_eq = go.Figure()
+            fig_eq.add_trace(go.Scatter(x=equity.index, y=equity.values, name="استراتژی", line=dict(color="#00d4ff")))
+            fig_eq.add_trace(go.Scatter(x=bh_curve.index, y=bh_curve.values, name="خرید و نگهداری",
+                                        line=dict(color="#ffb347", dash="dot")))
+            fig_eq.add_hline(y=cap0, line_dash="dash", line_color="gray", annotation_text="سرمایه اولیه")
+            fig_eq.update_layout(title="منحنی سرمایه (Equity Curve)", yaxis_title="دلار",
+                                 template="plotly_dark", height=400)
+            st.plotly_chart(fig_eq, **_stretch(st.plotly_chart))
+
+            if trades_df is not None and not trades_df.empty:
+                st.subheader("لیست معاملات")
+                st.dataframe(trades_df, **_stretch(st.dataframe))
+                csv = trades_df.to_csv(index=False).encode("utf-8-sig")
+                st.download_button("دانلود لیست معاملات (CSV)", csv, "trades.csv", "text/csv")
+            else:
+                st.info("در این بازه معامله‌ای انجام نشد.")
 
     # ----- تب ۴: داشبورد کلی -----
     with tab4:
@@ -788,14 +612,7 @@ def main():
         st.caption("خلاصه تمام تحلیل‌ها و فرمول‌هایی که تا الان بررسی شده‌اند")
 
         history = load_history()
-        formula_cache = []
-        if os.path.exists("formula_results.json"):
-            try:
-                with open("formula_results.json", "r", encoding="utf-8") as f:
-                    fr = json.load(f)
-                    formula_cache = fr.get("results", [])
-            except Exception:
-                formula_cache = []
+        formula_cache = storage.load_results().get("results", [])
 
         if not history and not formula_cache:
             st.info("هنوز داده‌ای برای نمایش وجود ندارد. اول از موتور فرمول‌یاب استفاده کن.")
@@ -856,7 +673,7 @@ def main():
                             "Winrate": round(s.get("winrate", 0) or 0, 1),
                             "ترید": s.get("total_trades", 0),
                         })
-                    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+                    st.dataframe(pd.DataFrame(rows), **_stretch(st.dataframe), hide_index=True)
                 else:
                     st.caption("خالی")
 
@@ -876,7 +693,7 @@ def main():
                             "ثبات": r.get("stability"),
                             "امتیاز": r.get("robust_score"),
                         })
-                    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+                    st.dataframe(pd.DataFrame(rows), **_stretch(st.dataframe), hide_index=True)
                 else:
                     st.caption("هنوز موتور اجرا نشده")
 
@@ -905,7 +722,7 @@ def main():
                         "بهترین %": round(v["best"], 2),
                         "نرخ سودده %": round(v["wins"]/v["count"]*100, 1),
                     })
-                st.dataframe(pd.DataFrame(crow), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(crow), **_stretch(st.dataframe), hide_index=True)
 
             # ----- نمودار ساده بازدهی‌ها -----
             if returns:
@@ -915,7 +732,7 @@ def main():
                                    title="توزیع بازدهی تمام تست‌ها")
                 fig.update_layout(template="plotly_dark", height=320)
                 fig.add_vline(x=0, line_dash="dash", line_color="#ff6bcb")
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, **_stretch(st.plotly_chart))
 
             st.markdown(f"""
             <div class="engine-status-card">
@@ -1006,43 +823,34 @@ def main():
                 st.success("تاریخچه پاک شد. صفحه را رفرش کنید.")
                 st.rerun()
 
-    # ----- تب ۶: موتور فرمول‌یاب -----
-    # ----- تب ۷: موتور فرمول‌یاب -----
+    # ----- تب: موتور فرمول‌یاب -----
     with tab6:
-        st.subheader("🤖 موتور پیدا کردن بهترین فرمول (نسخه ۳)")
+        st.subheader("🤖 موتور فرمول‌یاب (نسخه ۴ — Walk-Forward واقعی)")
         st.markdown("""
-        این موتور روی **چند تایم‌فریم** و **چند بازه زمانی** جستجو می‌کند،  
-        با روش **Walk-Forward چندپنجره‌ای** فرمول‌های پایدار را پیدا و رتبه‌بندی می‌کند.
+        پارامترها **فقط روی ۶۰٪ اول داده** بهینه می‌شوند و نتیجه روی **۴۰٪ آخر که موتور هرگز ندیده** سنجیده می‌شود
+        (در دو پنجره‌ی پشت‌سرهم برای سنجش ثبات). هر نتیجه با «خرید و نگهداری» همان بازه مقایسه می‌شود.
         """)
+        st.warning("اگر روی ارزها و استراتژی‌های زیاد جستجو کنی و فقط بهترین نتیجه‌ی تست را برداری، "
+                   "باز هم مقداری شانس در آن هست. قبل از استفاده‌ی واقعی، روی داده‌ی تازه (فوروارد) بسنج.")
 
         col_a, col_b = st.columns(2)
         with col_a:
-            eng_coins = st.multiselect(
-                "ارزها برای جستجو",
-                list(COINS.keys()),
-                default=["BTC", "ETH", "SOL"]
-            )
+            eng_coins = st.multiselect("ارزها برای جستجو", list(COINS.keys()), default=["BTC", "ETH", "SOL"])
             eng_timeframes = st.multiselect(
-                "تایم‌فریم‌ها",
-                options=["1h", "4h", "1d", "1w"],
-                default=["4h", "1d"],
+                "تایم‌فریم‌ها", options=["1h", "4h", "1d", "1w"], default=["4h", "1d"],
                 format_func=lambda x: {"1h": "۱ ساعته", "4h": "۴ ساعته", "1d": "روزانه", "1w": "هفتگی"}.get(x, x),
-                help="هر تایم‌فریم جداگانه بهینه‌سازی می‌شود"
-            )
+                help="هر تایم‌فریم جداگانه بهینه‌سازی می‌شود. اگر بازه کوتاه باشد، موتور خودش بازه را تا حداقل لازم بلندتر می‌کند.")
         with col_b:
             eng_periods = st.multiselect(
-                "بازه‌های زمانی (روز)",
-                options=[180, 270, 365, 500, 700],
-                default=[365],
-                help="موتور روی هر بازه جداگانه جستجو می‌کند"
-            )
+                "بازه‌های زمانی (روز)", options=[180, 270, 365, 500, 700], default=[500],
+                help="موتور روی هر بازه جداگانه جستجو می‌کند")
             eng_trials = st.slider("تعداد تلاش برای هر استراتژی", 8, 60, 20, key="eng_trials",
-                                   help="هرچه بیشتر = دقیق‌تر ولی کندتر")
+                                   help="هرچه بیشتر = دقیق‌تر ولی کندتر (و ریسک اوورفیت روی بخش آموزش بیشتر)")
             eng_capital = st.number_input("سرمایه فرضی (دلار)", 10.0, 1000.0, 20.0, key="eng_cap")
 
         st.info("⏱ با چند تایم‌فریم و چند بازه، زمان اجرا بیشتر می‌شود. برای تست اول فقط یک تایم‌فریم و یک بازه انتخاب کن.")
 
-        if st.button("🚀 شروع جستجوی فرمول", type="primary", use_container_width=True):
+        if st.button("🚀 شروع جستجوی فرمول", type="primary", **_stretch(st.button)):
             if not eng_coins:
                 st.error("حداقل یک ارز انتخاب کن.")
             elif not eng_timeframes:
@@ -1051,37 +859,30 @@ def main():
                 st.error("حداقل یک بازه زمانی انتخاب کن.")
             else:
                 try:
-                    from formula_engine import run_full_search, format_top_formulas, HAS_OPTUNA, TIMEFRAMES, STRATEGY_SPACES
                     import time as _time
-
-                    n_strat = len(STRATEGY_SPACES)
-                    total_jobs = len(eng_coins) * len(eng_timeframes) * len(eng_periods) * n_strat
-                    # تخمین زمان تقریبی (ثانیه به ازای هر استراتژی)
-                    sec_per_job = 2.5 if HAS_OPTUNA else 1.2
-                    est_total_sec = int(total_jobs * sec_per_job * (eng_trials / 15))
+                    from formula_engine import run_full_search, format_top_formulas, HAS_OPTUNA, STRATEGY_SPACES
 
                     tf_labels = {"1h": "۱ساعته", "4h": "۴ساعته", "1d": "روزانه", "1w": "هفتگی"}
+                    n_strat = len(STRATEGY_SPACES)
+                    total_jobs = len(eng_coins) * len(eng_timeframes) * len(eng_periods) * n_strat
 
                     st.markdown(f"""
                     <div class="engine-status-card">
-                        <div class="engine-status-title">🔍 موتور فرمول‌یاب v3 آماده اجرا</div>
+                        <div class="engine-status-title">🔍 موتور فرمول‌یاب v4 آماده اجرا</div>
                         <div class="engine-status-detail">
                             <div class="tech-grid">
-                                <div class="tech-item">موتور: <b>{'Optuna (Bayesian)' if HAS_OPTUNA else 'Random Search'}</b></div>
-                                <div class="tech-item">نسخه: <b>v3.0 Multi-TF</b></div>
+                                <div class="tech-item">بهینه‌ساز: <b>{'Optuna (Bayesian)' if HAS_OPTUNA else 'Random Search (optuna نصب نیست)'}</b></div>
                                 <div class="tech-item">ارزها: <b>{'، '.join(eng_coins)}</b></div>
-                                <div class="tech-item">تعداد ارز: <b>{len(eng_coins)}</b></div>
                                 <div class="tech-item">تایم‌فریم: <b>{'، '.join(tf_labels.get(t, t) for t in eng_timeframes)}</b></div>
                                 <div class="tech-item">استراتژی‌ها: <b>{n_strat}</b></div>
-                                <div class="tech-item">بازه‌ها: <b>{'، '.join(str(p)+'d' for p in eng_periods)}</b></div>
+                                <div class="tech-item">بازه‌ها: <b>{'، '.join(str(p) + 'd' for p in eng_periods)}</b></div>
                                 <div class="tech-item">تلاش/استراتژی: <b>{eng_trials}</b></div>
                                 <div class="tech-item">کل Jobs: <b>{total_jobs}</b></div>
-                                <div class="tech-item">سرمایه فرضی: <b>${eng_capital}</b></div>
+                                <div class="tech-item">کارمزد هر طرف: <b>{fee*100:.2f}%</b></div>
                             </div>
-                            <span class="engine-eta">⏱ تخمین زمان: حدود {est_total_sec // 60} دقیقه و {est_total_sec % 60} ثانیه</span>
-                            <span class="engine-badge">Walk-Forward</span>
-                            <span class="engine-badge">Multi-Window</span>
-                            <span class="engine-badge">Robust Score</span>
+                            <span class="engine-badge">Train 60% / Test 40%</span>
+                            <span class="engine-badge">Out-of-Sample</span>
+                            <span class="engine-badge">vs Buy&amp;Hold</span>
                         </div>
                     </div>
                     """, unsafe_allow_html=True)
@@ -1089,123 +890,80 @@ def main():
                     progress = st.progress(0)
                     status_line = st.empty()
                     eta_line = st.empty()
-
-                    done = [0]
-                    start_ts = [_time.time()]
+                    t_start = _time.time()
                     last_ui = [0.0]
 
-                    def cb(coin, info):
-                        done[0] += 1
-                        pct = min(done[0] / max(total_jobs, 1), 1.0)
+                    def cb(done, total, coin_, tf_key, strat, status):
                         now = _time.time()
-                        # فقط هر 0.7 ثانیه UI را آپدیت کن تا خطای DOM ندهد
-                        if now - last_ui[0] < 0.7 and done[0] < total_jobs:
+                        if now - last_ui[0] < 0.5 and done < total:
                             return
                         last_ui[0] = now
-
-                        progress.progress(pct)
-
-                        info_str = str(info)
-                        parts = info_str.split(":")
-                        tf_part = parts[0] if parts else info_str
-                        strat_part = parts[1] if len(parts) > 1 else info_str
-                        tf_fa = tf_labels.get(tf_part, tf_part)
-
-                        elapsed = now - start_ts[0]
-                        if done[0] > 2:
-                            avg_per = elapsed / done[0]
-                            remaining = int(avg_per * (total_jobs - done[0]))
-                            eta_txt = f"{remaining // 60}m {remaining % 60}s"
-                        else:
-                            eta_txt = "..."
-
-                        status_line.info(
-                            f"⚙️ در حال بررسی: **{coin}** | {tf_fa} | `{strat_part}`  —  "
-                            f"{done[0]}/{total_jobs} ({pct*100:.0f}%)"
-                        )
-                        eta_line.caption(
-                            f"⏱ سپری‌شده: {int(elapsed)//60}:{int(elapsed)%60:02d} | "
-                            f"باقی‌مانده تقریبی: {eta_txt} | "
-                            f"سرعت: {done[0]/max(elapsed,0.1):.2f} job/s"
-                        )
+                        progress.progress(min(done / max(total, 1), 1.0))
+                        elapsed = now - t_start
+                        remaining = int(elapsed / max(done, 1) * (total - done))
+                        status_line.info(f"⚙️ **{coin_}** | {tf_labels.get(tf_key, tf_key)} | `{strat}` ({status}) — {done}/{total}")
+                        eta_line.caption(f"⏱ سپری‌شده: {int(elapsed)//60}:{int(elapsed)%60:02d} | باقی‌مانده تقریبی: {remaining//60}m {remaining%60}s")
 
                     output = run_full_search(
-                        coins=eng_coins,
-                        days=max(eng_periods),
-                        periods=eng_periods,
-                        timeframes=eng_timeframes,
-                        n_trials=eng_trials,
-                        capital=eng_capital,
-                        progress_callback=cb
-                    )
+                        coins=eng_coins, days=max(eng_periods), periods=eng_periods,
+                        timeframes=eng_timeframes, n_trials=eng_trials, capital=eng_capital,
+                        fee=fee, source=source, progress_callback=cb)
 
                     progress.progress(1.0)
-                    elapsed_total = int(_time.time() - start_ts[0])
-                    status_line.success(
-                        f"✅ تمام شد — {len(output.get('results', []))} فرمول | "
-                        f"زمان کل: {elapsed_total // 60}m {elapsed_total % 60}s"
-                    )
-                    eta_line.caption(
-                        f"Jobs: {total_jobs} | میانگین هر Job: {elapsed_total/max(total_jobs,1):.1f}s"
-                    )
-
+                    elapsed_total = int(_time.time() - t_start)
+                    n_res = len(output.get("results", []))
+                    status_line.success(f"✅ تمام شد — {n_res} فرمول معتبر | زمان کل: {elapsed_total//60}m {elapsed_total%60}s")
+                    eta_line.empty()
                     st.session_state["formula_results"] = output
 
                     if enable_telegram and bot_token and chat_id and output.get("results"):
-                        msg = format_top_formulas(output["results"], top_n=10)
-                        send_telegram(bot_token, chat_id, msg)
+                        send_telegram(bot_token, chat_id, format_top_formulas(output["results"], top_n=10))
 
-                    st.success(f"✅ {len(output.get('results', []))} فرمول بررسی و رتبه‌بندی شد.")
+                    if n_res == 0:
+                        st.warning("هیچ فرمولی با حداقل شرایط (داده‌ی کافی و حداقل ۲ ترید در بخش تست) پیدا نشد. "
+                                   "بازه یا تایم‌فریم را عوض کن.")
                 except Exception as e:
-                    st.error(f"خطا: {e}")
-                    st.info("اگر Optuna نصب نیست: pip install optuna")
+                    st.error(f"خطا: {type(e).__name__}: {e}")
+                    st.info("اگر Optuna نصب نیست: pip install optuna (بدون آن جستجوی تصادفی انجام می‌شود)")
 
-        # نمایش نتایج
         if "formula_results" in st.session_state:
             output = st.session_state["formula_results"]
             results = output.get("results", [])
             if results:
-                st.subheader("🏆 رتبه‌بندی بهترین فرمول‌ها (پایداری چندپنجره‌ای)")
+                st.subheader("🏆 رتبه‌بندی بر اساس عملکرد out-of-sample")
                 rows = []
                 for i, r in enumerate(results[:40], 1):
                     t = r.get("test") or {}
                     rows.append({
-                        "رتبه": i,
-                        "ارز": r["coin"],
+                        "رتبه": i, "ارز": r["coin"],
                         "تایم‌فریم": r.get("timeframe_label") or r.get("timeframe", "-"),
                         "استراتژی": r["strategy"],
-                        "بازدهی میانگین %": r.get("avg_return", t.get("return")),
-                        "Winrate %": r.get("avg_winrate", t.get("winrate")),
-                        "Max DD %": r.get("avg_dd", t.get("max_dd")),
-                        "ترید میانگین": r.get("avg_trades", t.get("trades")),
-                        "ثبات": r.get("stability"),
-                        "امتیاز پایداری": r.get("robust_score"),
-                        "پارامترها": str(r.get("params")),
+                        "بازدهی آموزش %": r.get("train_return"),
+                        "بازدهی تست %": t.get("return"),
+                        "خرید و نگهداری %": r.get("buy_hold_return"),
+                        "بهتر از B&H": "✅" if r.get("beats_buy_hold") else "❌",
+                        "Winrate %": t.get("winrate"), "Max DD %": t.get("max_dd"),
+                        "ترید (تست)": t.get("trades"), "ثبات": r.get("stability"),
+                        "امتیاز": r.get("robust_score"), "پارامترها": str(r.get("params")),
                     })
-                st.dataframe(pd.DataFrame(rows), use_container_width=True, height=420)
+                st.dataframe(pd.DataFrame(rows), **_stretch(st.dataframe), height=420)
+                st.caption("اگر «بازدهی آموزش» خیلی بیشتر از «بازدهی تست» باشد، فرمول اوورفیت شده است.")
 
                 st.subheader("بهترین فرمول هر ارز + تایم‌فریم")
                 best_keys = {}
                 for r in results:
-                    key = f"{r['coin']}_{r.get('timeframe', '1d')}"
-                    if key not in best_keys:
-                        best_keys[key] = r
-                for key, r in best_keys.items():
+                    best_keys.setdefault(f"{r['coin']}_{r.get('timeframe', '1d')}", r)
+                for r in best_keys.values():
                     t = r.get("test") or {}
                     st.markdown(
                         f"**{r['coin']}** ({r.get('timeframe_label', r.get('timeframe'))}) → `{r['strategy']}` | "
-                        f"میانگین: **{r.get('avg_return', t.get('return', 0)):+.1f}%** | "
-                        f"ثبات: {r.get('stability', 0)} | "
-                        f"امتیاز: {r.get('robust_score', 0)} | "
-                        f"`{r.get('params')}`"
-                    )
+                        f"تست: **{t.get('return', 0):+.1f}%** vs خرید‌ونگهداری {r.get('buy_hold_return', 0):+.1f}% | "
+                        f"ثبات: {r.get('stability', 0)} | امتیاز: {r.get('robust_score', 0)} | `{r.get('params')}`")
 
                 st.download_button(
                     "دانلود نتایج کامل (JSON)",
                     json.dumps(output, ensure_ascii=False, indent=2, default=str).encode("utf-8"),
-                    "formula_results.json",
-                    "application/json"
-                )
+                    "formula_results.json", "application/json")
 
 
 if __name__ == "__main__":

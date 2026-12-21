@@ -136,6 +136,7 @@ def format_telegram_message(record: dict) -> str:
         "⚙️ <b>تنظیمات:</b>",
         f"• پارامترها: <code>{esc(p)}</code>",
         f"• کارمزد (هر طرف): {record.get('fee_pct', 0):.2f}%",
+        f"• اسلیپیج (هر طرف): {record.get('slippage_pct', 0):.2f}%",
         f"• سایز پوزیشن: {esc(record.get('position_size', 100))}%",
         f"• استاپ‌لاس: {esc(record.get('stop_loss', 'غیرفعال'))}",
         f"• تیک‌پرافیت: {esc(record.get('take_profit', 'غیرفعال'))}",

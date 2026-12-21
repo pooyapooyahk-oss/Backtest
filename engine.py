@@ -4,6 +4,8 @@
 قواعد اجرا (برای جلوگیری از نتایج خوش‌بینانه):
   * سیگنال با «کلوز» کندل i محاسبه می‌شود و معامله روی «open» کندل i+1 انجام می‌شود (بدون look-ahead).
   * کارمزد هم موقع خرید و هم موقع فروش کم می‌شود.
+  * اسلیپیج (slippage) به ضرر شما روی سفارش‌های مارکت (ورود، خروج با سیگنال، استاپ‌لاس، پایان بازه) اعمال می‌شود؛
+    تیک‌پرافیت سفارش لیمیت است و اسلیپیج ندارد.
   * استاپ‌لاس / تیک‌پرافیت با high و low کندل بررسی می‌شود و روی قیمت خود استاپ
     (یا روی open اگر گپ خورده باشد) اجرا می‌شود. اگر در یک کندل هر دو لمس شوند، استاپ اول فرض می‌شود.
   * اندیکاتورها فقط از داده‌ی گذشته استفاده می‌کنند، پس می‌توان روی کل داده محاسبه و بعد برش زد.
@@ -199,7 +201,8 @@ def generate_signals(d: pd.DataFrame, strategy: str, p: dict,
 # ------------------------------------------------------------------ شبیه‌ساز
 def simulate(df: pd.DataFrame, entry: np.ndarray, exit_: np.ndarray,
              start: int, end: int, capital: float = 20.0, fee: float = 0.0025,
-             size_pct: float = 100.0, sl: Optional[float] = None, tp: Optional[float] = None):
+             size_pct: float = 100.0, sl: Optional[float] = None, tp: Optional[float] = None,
+             slippage: float = 0.0):
     """
     اجرای معاملات روی بازه‌ی [start, end). خروجی: (equity: np.ndarray, trades: list[dict])
     equity برای هر کندل بازه ثبت می‌شود (به قیمت close).
@@ -213,6 +216,7 @@ def simulate(df: pd.DataFrame, entry: np.ndarray, exit_: np.ndarray,
     sl = float(sl) if sl else None
     tp = float(tp) if tp else None
     frac = max(min(float(size_pct), 100.0), 0.0) / 100.0
+    slip = max(float(slippage or 0.0), 0.0)
 
     cash = float(capital)
     units = 0.0
@@ -223,8 +227,10 @@ def simulate(df: pd.DataFrame, entry: np.ndarray, exit_: np.ndarray,
     equity = np.empty(max(end - start, 0))
     trades: List[dict] = []
 
-    def close_pos(i, px, reason):
+    def close_pos(i, px, reason, market=True):
         nonlocal cash, units, alloc, entry_px, entry_i
+        if market:
+            px = px * (1 - slip)      # سفارش مارکت: قیمت بدتر از قیمت مرجع
         proceeds = units * px * (1 - fee)
         pnl = proceeds - alloc
         cash += proceeds
@@ -244,9 +250,10 @@ def simulate(df: pd.DataFrame, entry: np.ndarray, exit_: np.ndarray,
         elif units == 0 and pend_entry and cash > 0:
             alloc = cash * frac
             if alloc > 0:
-                units = alloc / (o[i] * (1 + fee))
+                fill = o[i] * (1 + slip)
+                units = alloc / (fill * (1 + fee))
                 cash -= alloc
-                entry_px, entry_i = o[i], i
+                entry_px, entry_i = fill, i
         pend_entry = pend_exit = False
 
         # ---- ۲) استاپ‌لاس / تیک‌پرافیت با high/low (استاپ اول)
@@ -260,9 +267,9 @@ def simulate(df: pd.DataFrame, entry: np.ndarray, exit_: np.ndarray,
             if units > 0 and tp is not None:
                 tp_px = entry_px * (1 + tp / 100)
                 if o[i] >= tp_px and entry_i != i:
-                    close_pos(i, o[i], "TP(gap)")
+                    close_pos(i, o[i], "TP(gap)", market=False)
                 elif h[i] >= tp_px:
-                    close_pos(i, tp_px, "TP")
+                    close_pos(i, tp_px, "TP", market=False)
 
         # ---- ۳) سیگنال این کندل → سفارش برای open کندل بعد
         if i < end - 1:
@@ -358,7 +365,7 @@ def run_backtest(df: pd.DataFrame, strategy: str, params: Optional[dict] = None,
                  sl: Optional[float] = None, tp: Optional[float] = None,
                  vol_filter: Optional[Tuple[int, float]] = None,
                  start: int = 0, end: Optional[int] = None,
-                 prepared: Optional[pd.DataFrame] = None):
+                 prepared: Optional[pd.DataFrame] = None, slippage: float = 0.0):
     """
     بک‌تست کامل. اگر start/end داده شود فقط همان بازه معامله می‌شود ولی اندیکاتورها روی
     کل df (با warm-up) حساب شده‌اند.
@@ -373,7 +380,7 @@ def run_backtest(df: pd.DataFrame, strategy: str, params: Optional[dict] = None,
     start = max(start, first_valid)
     if end - start < 5:
         return None
-    equity, trades = simulate(d, entry, exit_, start, end, capital, fee, size_pct, sl, tp)
+    equity, trades = simulate(d, entry, exit_, start, end, capital, fee, size_pct, sl, tp, slippage)
     idx = d.index[start:end]
     stats = compute_stats(equity, trades, capital, idx, d["close"].to_numpy(float)[start:end])
     return {

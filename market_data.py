@@ -3,6 +3,7 @@
 """
 from __future__ import annotations
 
+import threading
 import time
 from typing import Optional, Tuple
 
@@ -104,8 +105,33 @@ def _fetch_yfinance(coin: str, resolution: str, days: int) -> Optional[pd.DataFr
     return df
 
 
+_CACHE: dict = {}
+_CACHE_LOCK = threading.Lock()
+CACHE_TTL = 300  # ثانیه
+
+
 def fetch_ohlc(coin: str, resolution: str = "D", days: int = 365,
-               source: str = "nobitex") -> Tuple[Optional[pd.DataFrame], Optional[str]]:
+               source: str = "nobitex", use_cache: bool = True) -> Tuple[Optional[pd.DataFrame], Optional[str]]:
+    """کش ۵ دقیقه‌ای روی نتیجه (برای جستجوهای تکراری فرمول‌یاب)."""
+    key = (coin, str(resolution), int(days), source)
+    now = time.time()
+    if use_cache:
+        with _CACHE_LOCK:
+            hit = _CACHE.get(key)
+        if hit and now - hit[0] < CACHE_TTL:
+            return hit[1].copy(), hit[2]
+    df, src = _fetch_ohlc_uncached(coin, resolution, days, source)
+    if use_cache and df is not None:
+        with _CACHE_LOCK:
+            if len(_CACHE) > 60:
+                _CACHE.clear()
+            _CACHE[key] = (now, df, src)
+        return df.copy(), src
+    return df, src
+
+
+def _fetch_ohlc_uncached(coin: str, resolution: str = "D", days: int = 365,
+                         source: str = "nobitex") -> Tuple[Optional[pd.DataFrame], Optional[str]]:
     """
     خروجی: (DataFrame با ستون‌های OHLCV و ایندکس زمانی UTC بدون tz, نام منبع) یا (None, None)
     source: "nobitex" (با fallback خودکار) یا "fallback" (مستقیم Yahoo)

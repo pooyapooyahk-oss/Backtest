@@ -11,8 +11,10 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from datetime import datetime
 import json
+import time as _time
 
 import engine
+import jobs
 import storage
 from market_data import fetch_ohlc
 
@@ -391,6 +393,9 @@ def main():
         position_size = st.slider("درصد سرمایه در هر ترید", 10, 100, 100)
         fee = st.number_input("کارمزد هر طرف معامله (درصد)", min_value=0.0, value=0.25, step=0.05,
                               help="کارمزد هم موقع خرید و هم موقع فروش کم می‌شود") / 100
+        slippage = st.number_input("اسلیپیج هر طرف (درصد)", min_value=0.0, max_value=2.0, value=0.05, step=0.01,
+                                   help="تفاوت قیمت اجرای واقعی با قیمت مرجع (به ضرر شما). روی سفارش‌های مارکت اعمال می‌شود. "
+                                        "برای ارزهای کم‌نقدشونده یا کندل‌های کوتاه بیشتر بگذار.") / 100
 
         st.divider()
         st.subheader("🛡️ مدیریت ریسک")
@@ -545,7 +550,7 @@ def main():
     # ----- تب: اجرای بک‌تست -----
     with tab_run:
         st.subheader("اجرای بک‌تست")
-        st.caption(f"کارمزد هر طرف: {fee*100:.2f}% | سایز پوزیشن: {position_size}% | "
+        st.caption(f"کارمزد هر طرف: {fee*100:.2f}% | اسلیپیج: {slippage*100:.2f}% | سایز پوزیشن: {position_size}% | "
                    f"استاپ‌لاس: {stop_loss if stop_loss else 'غیرفعال'} | تیک‌پرافیت: {take_profit if take_profit else 'غیرفعال'}")
 
         if st.button("🚀 شروع بک‌تست", type="primary", **_stretch(st.button)):
@@ -554,7 +559,8 @@ def main():
             with st.spinner("در حال اجرای بک‌تست..."):
                 res = engine.run_backtest(
                     df, key, ind_params, capital=initial_capital, fee=fee,
-                    size_pct=position_size, sl=stop_loss, tp=take_profit, vol_filter=vol_filter)
+                    size_pct=position_size, sl=stop_loss, tp=take_profit, vol_filter=vol_filter,
+                    slippage=slippage)
 
             if res is None:
                 st.error("داده برای این پارامترها کافی نیست. بازه را بلندتر یا دوره‌ی اندیکاتورها را کوتاه‌تر کن.")
@@ -567,7 +573,7 @@ def main():
                     "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                     "coin": coin, "timeframe": resolution_label, "days": days,
                     "strategy": strategy, "source": src_name,
-                    "fee_pct": fee * 100, "position_size": position_size,
+                    "fee_pct": fee * 100, "slippage_pct": slippage * 100, "position_size": position_size,
                     "stop_loss": f"{stop_loss}%" if stop_loss else "غیرفعال",
                     "take_profit": f"{take_profit}%" if take_profit else "غیرفعال",
                     "params": engine.normalize_params(key, ind_params),
@@ -850,106 +856,113 @@ def main():
 
     # ----- تب: موتور فرمول‌یاب -----
     with tab6:
-        st.subheader("🤖 موتور فرمول‌یاب (نسخه ۴ — Walk-Forward واقعی)")
+        st.subheader("🤖 موتور فرمول‌یاب (نسخه ۵ — Walk-Forward چندمرحله‌ای)")
         st.markdown("""
-        پارامترها **فقط روی ۶۰٪ اول داده** بهینه می‌شوند و نتیجه روی **۴۰٪ آخر که موتور هرگز ندیده** سنجیده می‌شود
-        (در دو پنجره‌ی پشت‌سرهم برای سنجش ثبات). هر نتیجه با «خرید و نگهداری» همان بازه مقایسه می‌شود.
+        ۴۰٪ اول داده فقط آموزش اولیه است و ۶۰٪ بعدی به چند **فولد** تقسیم می‌شود. برای هر فولد،
+        پارامتر فقط با داده‌ی **قبل از آن فولد** انتخاب و روی همان فولد تست می‌شود. بازدهی نهایی از زنجیره‌ی فولدها می‌آید.
+        پارامتر انتخابی باید «همسایه‌های خوب» هم داشته باشد (قله‌ی تیز = احتمالاً شانس). نتیجه با خرید و نگهداری مقایسه می‌شود.
         """)
-        st.warning("اگر روی ارزها و استراتژی‌های زیاد جستجو کنی و فقط بهترین نتیجه‌ی تست را برداری، "
-                   "باز هم مقداری شانس در آن هست. قبل از استفاده‌ی واقعی، روی داده‌ی تازه (فوروارد) بسنج.")
+        st.warning("اگر روی ارزها و استراتژی‌های زیاد جستجو کنی و فقط بهترین را برداری، باز هم مقداری شانس هست. "
+                   "قبل از پول واقعی روی داده‌ی تازه (فوروارد) بسنج.")
+
+        job = st.session_state.get("search_job")
+        job_running = bool(job and job.running)
 
         col_a, col_b = st.columns(2)
         with col_a:
-            eng_coins = st.multiselect("ارزها برای جستجو", list(COINS.keys()), default=["BTC", "ETH", "SOL"])
+            eng_coins = st.multiselect("ارزها برای جستجو", list(COINS.keys()), default=["BTC", "ETH", "SOL"],
+                                       disabled=job_running)
             eng_timeframes = st.multiselect(
-                "تایم‌فریم‌ها", options=["1h", "4h", "1d", "1w"], default=["4h", "1d"],
+                "تایم‌فریم‌ها", options=["1h", "4h", "1d", "1w"], default=["4h", "1d"], disabled=job_running,
                 format_func=lambda x: {"1h": "۱ ساعته", "4h": "۴ ساعته", "1d": "روزانه", "1w": "هفتگی"}.get(x, x),
-                help="هر تایم‌فریم جداگانه بهینه‌سازی می‌شود. اگر بازه کوتاه باشد، موتور خودش بازه را تا حداقل لازم بلندتر می‌کند.")
+                help="۱ ساعته سنگین‌ترین است. اگر بازه کوتاه باشد، موتور خودش بازه را تا حداقل لازم بلندتر می‌کند.")
+            eng_periods = st.multiselect("بازه‌های زمانی (روز)", options=[180, 270, 365, 500, 700, 1000],
+                                         default=[500], disabled=job_running)
         with col_b:
-            eng_periods = st.multiselect(
-                "بازه‌های زمانی (روز)", options=[180, 270, 365, 500, 700], default=[500],
-                help="موتور روی هر بازه جداگانه جستجو می‌کند")
-            eng_trials = st.slider("تعداد تلاش برای هر استراتژی", 8, 60, 20, key="eng_trials",
-                                   help="هرچه بیشتر = دقیق‌تر ولی کندتر (و ریسک اوورفیت روی بخش آموزش بیشتر)")
-            eng_capital = st.number_input("سرمایه فرضی (دلار)", 10.0, 1000.0, 20.0, key="eng_cap")
+            eng_trials = st.slider("تعداد تلاش برای هر استراتژی در هر فولد", 8, 60, 20, key="eng_trials",
+                                   disabled=job_running)
+            eng_folds = st.slider("تعداد فولد تست (out-of-sample)", 2, 5, 3, key="eng_folds", disabled=job_running,
+                                  help="بیشتر = ارزیابی قابل‌اعتمادتر ولی کندتر و هر فولد کوتاه‌تر")
+            eng_min_trades = st.slider("حداقل کل معاملات در بخش تست", 2, 30, 6, key="eng_mint", disabled=job_running,
+                                       help="فرمولی که کمتر از این تعداد ترید داشته باشد رد می‌شود (آمارش معنی‌دار نیست)")
+            eng_max_min = st.number_input("حداکثر زمان اجرا (دقیقه)", 1, 120, 15, key="eng_maxmin", disabled=job_running)
+            eng_capital = st.number_input("سرمایه فرضی (دلار)", 10.0, 1000.0, 20.0, key="eng_cap", disabled=job_running)
 
-        st.info("⏱ با چند تایم‌فریم و چند بازه، زمان اجرا بیشتر می‌شود. برای تست اول فقط یک تایم‌فریم و یک بازه انتخاب کن.")
+        n_strat = len(engine.STRATEGIES)
+        n_jobs = len(eng_coins) * len(eng_timeframes) * len(eng_periods) * n_strat
+        work = n_jobs * (eng_folds + 1) * eng_trials
+        heavy = work > 25000 or ("1h" in eng_timeframes and work > 8000)
+        st.caption(f"تعداد کار: {n_jobs} (ارز×تایم‌فریم×بازه×استراتژی) | کارمزد {fee*100:.2f}% + اسلیپیج {slippage*100:.2f}% هر طرف")
+        if heavy:
+            st.info("این جستجو سنگین است و ممکن است طولانی شود. هر لحظه می‌توانی متوقفش کنی؛ نتایج تا آن لحظه ذخیره می‌شود.")
 
-        if st.button("🚀 شروع جستجوی فرمول", type="primary", **_stretch(st.button)):
-            if not eng_coins:
-                st.error("حداقل یک ارز انتخاب کن.")
-            elif not eng_timeframes:
-                st.error("حداقل یک تایم‌فریم انتخاب کن.")
-            elif not eng_periods:
-                st.error("حداقل یک بازه زمانی انتخاب کن.")
+        c_start, c_stop = st.columns(2)
+        start_clicked = c_start.button("🚀 شروع جستجو", type="primary", disabled=job_running, **_stretch(st.button))
+        stop_clicked = c_stop.button("⏹ توقف", disabled=not job_running, **_stretch(st.button))
+
+        if stop_clicked and job_running:
+            job.stop()
+
+        if start_clicked:
+            if not eng_coins or not eng_timeframes or not eng_periods:
+                st.error("حداقل یک ارز، یک تایم‌فریم و یک بازه انتخاب کن.")
             else:
+                new_job = jobs.SearchJob(
+                    max_seconds=eng_max_min * 60,
+                    coins=eng_coins, days=max(eng_periods), periods=eng_periods, timeframes=eng_timeframes,
+                    n_trials=eng_trials, capital=eng_capital, fee=fee, slippage=slippage, source=source,
+                    n_folds=eng_folds, min_trades=eng_min_trades)
                 try:
-                    import time as _time
-                    from formula_engine import run_full_search, format_top_formulas, HAS_OPTUNA, STRATEGY_SPACES
+                    new_job.start()
+                    st.session_state["search_job"] = new_job
+                    job = new_job
+                    job_running = True
+                except jobs.JobBusy as e:
+                    st.warning(f"{e}. صبر کن تا تمام شود (این سرور هم‌زمان فقط {jobs.MAX_CONCURRENT} جستجو اجرا می‌کند).")
 
-                    tf_labels = {"1h": "۱ساعته", "4h": "۴ساعته", "1d": "روزانه", "1w": "هفتگی"}
-                    n_strat = len(STRATEGY_SPACES)
-                    total_jobs = len(eng_coins) * len(eng_timeframes) * len(eng_periods) * n_strat
+        def _render_job(j):
+            frac = j.fraction
+            st.progress(frac)
+            eta = j.eta_seconds
+            el = int(j.elapsed)
+            st.caption(f"⏱ {el//60}:{el%60:02d}" + (f" | باقی‌مانده تقریبی: {int(eta)//60}m {int(eta)%60}s" if eta else "")
+                       + f" | {j.done}/{j.total}")
+            if j.last:
+                st.caption(f"⚙️ {j.last}")
 
-                    st.markdown(f"""
-                    <div class="engine-status-card">
-                        <div class="engine-status-title">🔍 موتور فرمول‌یاب v4 آماده اجرا</div>
-                        <div class="engine-status-detail">
-                            <div class="tech-grid">
-                                <div class="tech-item">بهینه‌ساز: <b>{'Optuna (Bayesian)' if HAS_OPTUNA else 'Random Search (optuna نصب نیست)'}</b></div>
-                                <div class="tech-item">ارزها: <b>{'، '.join(eng_coins)}</b></div>
-                                <div class="tech-item">تایم‌فریم: <b>{'، '.join(tf_labels.get(t, t) for t in eng_timeframes)}</b></div>
-                                <div class="tech-item">استراتژی‌ها: <b>{n_strat}</b></div>
-                                <div class="tech-item">بازه‌ها: <b>{'، '.join(str(p) + 'd' for p in eng_periods)}</b></div>
-                                <div class="tech-item">تلاش/استراتژی: <b>{eng_trials}</b></div>
-                                <div class="tech-item">کل Jobs: <b>{total_jobs}</b></div>
-                                <div class="tech-item">کارمزد هر طرف: <b>{fee*100:.2f}%</b></div>
-                            </div>
-                            <span class="engine-badge">Train 60% / Test 40%</span>
-                            <span class="engine-badge">Out-of-Sample</span>
-                            <span class="engine-badge">vs Buy&amp;Hold</span>
-                        </div>
-                    </div>
-                    """, unsafe_allow_html=True)
-
-                    progress = st.progress(0)
-                    status_line = st.empty()
-                    eta_line = st.empty()
-                    t_start = _time.time()
-                    last_ui = [0.0]
-
-                    def cb(done, total, coin_, tf_key, strat, status):
-                        now = _time.time()
-                        if now - last_ui[0] < 0.5 and done < total:
-                            return
-                        last_ui[0] = now
-                        progress.progress(min(done / max(total, 1), 1.0))
-                        elapsed = now - t_start
-                        remaining = int(elapsed / max(done, 1) * (total - done))
-                        status_line.info(f"⚙️ **{coin_}** | {tf_labels.get(tf_key, tf_key)} | `{strat}` ({status}) — {done}/{total}")
-                        eta_line.caption(f"⏱ سپری‌شده: {int(elapsed)//60}:{int(elapsed)%60:02d} | باقی‌مانده تقریبی: {remaining//60}m {remaining%60}s")
-
-                    output = run_full_search(
-                        coins=eng_coins, days=max(eng_periods), periods=eng_periods,
-                        timeframes=eng_timeframes, n_trials=eng_trials, capital=eng_capital,
-                        fee=fee, source=source, progress_callback=cb)
-
-                    progress.progress(1.0)
-                    elapsed_total = int(_time.time() - t_start)
-                    n_res = len(output.get("results", []))
-                    status_line.success(f"✅ تمام شد — {n_res} فرمول معتبر | زمان کل: {elapsed_total//60}m {elapsed_total%60}s")
-                    eta_line.empty()
-                    st.session_state["formula_results"] = output
-
-                    if enable_telegram and bot_token and chat_id and output.get("results"):
-                        send_telegram(bot_token, chat_id, format_top_formulas(output["results"], top_n=10))
-
-                    if n_res == 0:
-                        st.warning("هیچ فرمولی با حداقل شرایط (داده‌ی کافی و حداقل ۲ ترید در بخش تست) پیدا نشد. "
-                                   "بازه یا تایم‌فریم را عوض کن.")
-                except Exception as e:
-                    st.error(f"خطا: {type(e).__name__}: {e}")
-                    st.info("اگر Optuna نصب نیست: pip install optuna (بدون آن جستجوی تصادفی انجام می‌شود)")
+        if job is not None:
+            if job.running:
+                # با fragment فقط همین بخش هر ۲ ثانیه تازه می‌شود (بدون رندر مجدد کل صفحه)
+                if hasattr(st, "fragment"):
+                    @st.fragment(run_every=2)
+                    def _live():
+                        if job.running:
+                            _render_job(job)
+                        else:
+                            st.rerun()
+                    _live()
+                else:
+                    _render_job(job)
+                    _time.sleep(2)
+                    st.rerun()
+            else:
+                _render_job(job)
+                if job.state == "error":
+                    st.error(f"جستجو با خطا متوقف شد: {job.error}")
+                elif job.state == "stopped":
+                    why = "به درخواست شما" if job.stop_reason == "user" else "به خاطر رسیدن به سقف زمان"
+                    st.warning(f"جستجو {why} متوقف شد؛ نتایج بخش انجام‌شده نمایش داده می‌شود.")
+                elif job.state == "done":
+                    st.success("✅ جستجو کامل شد.")
+                if job.result is not None and not job.consumed:
+                    job.consumed = True
+                    st.session_state["formula_results"] = job.result
+                    if enable_telegram and bot_token and chat_id and job.result.get("results"):
+                        from formula_engine import format_top_formulas
+                        send_telegram(bot_token, chat_id, format_top_formulas(job.result["results"], top_n=10))
+                    if not job.result.get("results"):
+                        st.warning("هیچ فرمولی با حداقل شرایط (داده‌ی کافی و حداقل تعداد ترید تست) پیدا نشد. "
+                                   "بازه یا تایم‌فریم را عوض کن یا حداقل ترید را کم کن.")
 
         if "formula_results" in st.session_state:
             output = st.session_state["formula_results"]
@@ -963,16 +976,20 @@ def main():
                         "رتبه": i, "ارز": r["coin"],
                         "تایم‌فریم": r.get("timeframe_label") or r.get("timeframe", "-"),
                         "استراتژی": r["strategy"],
-                        "بازدهی آموزش %": r.get("train_return"),
-                        "بازدهی تست %": t.get("return"),
+                        "آموزش (هم‌مقیاس) %": r.get("train_return"),
+                        "تست OOS %": t.get("return"),
                         "خرید و نگهداری %": r.get("buy_hold_return"),
                         "بهتر از B&H": "✅" if r.get("beats_buy_hold") else "❌",
+                        "فولد مثبت": r.get("folds_positive"),
                         "Winrate %": t.get("winrate"), "Max DD %": t.get("max_dd"),
-                        "ترید (تست)": t.get("trades"), "ثبات": r.get("stability"),
-                        "امتیاز": r.get("robust_score"), "پارامترها": str(r.get("params")),
+                        "ترید": t.get("trades"), "ثبات": r.get("stability"),
+                        "پایداری پارامتر": r.get("param_robustness"),
+                        "امتیاز": r.get("robust_score"), "پارامتر پیشنهادی": str(r.get("params")),
                     })
-                st.dataframe(pd.DataFrame(rows), **_stretch(st.dataframe), height=420)
-                st.caption("اگر «بازدهی آموزش» خیلی بیشتر از «بازدهی تست» باشد، فرمول اوورفیت شده است.")
+                st.dataframe(pd.DataFrame(rows), height=420, **_stretch(st.dataframe))
+                st.caption("«آموزش (هم‌مقیاس)» سود دوره‌ی آموزش است که به طول یک فولد تست رسانده شده. "
+                           "اگر خیلی بیشتر از «تست OOS» باشد، فرمول اوورفیت شده است. «پارامتر پیشنهادی» با کل داده انتخاب شده؛ "
+                           "آمار OOS مربوط به «روش» انتخاب مجدد در هر فولد است.")
 
                 st.subheader("بهترین فرمول هر ارز + تایم‌فریم")
                 best_keys = {}
@@ -983,7 +1000,7 @@ def main():
                     st.markdown(
                         f"**{r['coin']}** ({r.get('timeframe_label', r.get('timeframe'))}) → `{r['strategy']}` | "
                         f"تست: **{t.get('return', 0):+.1f}%** vs خرید‌ونگهداری {r.get('buy_hold_return', 0):+.1f}% | "
-                        f"ثبات: {r.get('stability', 0)} | امتیاز: {r.get('robust_score', 0)} | `{r.get('params')}`")
+                        f"فولد مثبت {r.get('folds_positive')} | پایداری پارامتر {r.get('param_robustness')} | `{r.get('params')}`")
 
                 st.download_button(
                     "دانلود نتایج کامل (JSON)",
